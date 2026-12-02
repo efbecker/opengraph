@@ -65,7 +65,7 @@ SAVED_KEYS="DOMAIN APP_DIR REPO SSL_CERT SSL_KEY CUSTOM_CERT BEHIND_PROXY HTTP_P
 # Parsed, never sourced: only known keys with plain values are accepted.
 if [[ -r "$CONF_FILE" ]]; then
   while IFS='=' read -r k v; do
-    [[ "$k" =~ ^[A-Z_]+$ && " $SAVED_KEYS " == *" $k "* ]] || continue
+    [[ "$k" =~ ^[A-Z0-9_]+$ && " $SAVED_KEYS " == *" $k "* ]] || continue
     v="${v#\"}"; v="${v%\"}"
     [[ "$v" =~ ^[A-Za-z0-9._/:,\ -]*$ ]] || continue
     printf -v "$k" '%s' "$v"
@@ -300,12 +300,15 @@ fi
 VHOST="$(< /etc/apache2/sites-available/opengraph.conf)"
 printf '%s\n' "${VHOST//\#__ORIGIN_ACCESS__/$ORIGIN_BLOCK}" > /etc/apache2/sites-available/opengraph.conf
 TRUSTED_PROXIES="$USER_TRUSTED_PROXIES"   # persist only what the user typed
-cat > /etc/apache2/conf-available/opengraph-security.conf <<'CONF'
+# "zz-" so it loads after Debian's security.conf (which sets ServerTokens OS).
+a2disconf -q opengraph-security >/dev/null 2>&1 || true
+rm -f /etc/apache2/conf-available/opengraph-security.conf
+cat > /etc/apache2/conf-available/zz-opengraph-security.conf <<'CONF'
 ServerTokens Prod
 ServerSignature Off
 TraceEnable Off
 CONF
-a2enconf -q opengraph-security >/dev/null
+a2enconf -q zz-opengraph-security >/dev/null
 a2dissite -q 000-default default-ssl >/dev/null 2>&1 || true
 a2ensite -q opengraph >/dev/null
 apache2ctl configtest
