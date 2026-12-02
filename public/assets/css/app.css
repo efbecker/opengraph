@@ -328,3 +328,16 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 .sec-fix .mono { word-break: break-all; }
 .commit-list { margin: .4rem 0 .8rem; padding-left: 1.1rem; max-height: 260px; overflow: auto; }
 .commit-list li { margin: .2rem 0; }
+
+/* ---------------------------------------------------------------- backup */
+.form.backup-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .85rem 1rem; align-items: end; margin: .6rem 0 .9rem; }
+.form.backup-form label.inline { align-self: center; }
+.form.grid-3 { display: grid; grid-template-columns: 1fr 1fr auto; gap: .85rem 1rem; align-items: end; }
+@media (max-width: 760px) { .form.grid-3 { grid-template-columns: 1fr; } }
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.table-wrap { overflow-x: auto; }
+.table th.right { text-align: right; }
+.warn-text { color: #fcd34d; }
+.bk-table .bk-msg { max-width: 420px; }
+.bk-table .actions-cell { white-space: nowrap; text-align: right; }
+.bk-counts { display: flex; flex-wrap: wrap; gap: .35rem; }

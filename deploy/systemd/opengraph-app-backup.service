@@ -1,0 +1,15 @@
+# Installed by install.sh. Runs the application backup when the schedule set in
+# Admin → Backup is due (the timer only wakes it up every 5 minutes).
+[Unit]
+Description=OpenGraph: backup agendado da aplicação
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+ExecStart=/usr/bin/php __APP_DIR__/bin/app-backup.php scheduled
+Nice=10
+IOSchedulingClass=idle
+UMask=0077

@@ -26,7 +26,8 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 │   ├── create-admin.php          # cria/recupera Super Admin (CLI de emergência)
 │   ├── reset-2fa.php             # remove o 2FA de uma conta (CLI de emergência)
 │   ├── host-status.php           # (root, timer) atualizações do Debian, fail2ban, firewall → painel
-│   └── backup.php                # (root, timer) pg_dump diário + cópia do .env
+│   ├── backup.php                # (root, timer) pg_dump diário + cópia do .env
+│   └── app-backup.php            # backups da aplicação (Admin → Backup): agenda, verificar, restaurar
 ├── public/                       # ÚNICO diretório exposto pelo Apache (DocumentRoot)
 │   ├── index.php                 # front controller + rotas + CSP
 │   └── assets/
@@ -151,6 +152,14 @@ Após a instalação, o `/setup` fica **bloqueado** e só reabre para **Super Ad
 Em **Administração → Segurança e Atualizações** (Super Admin): versão instalada × GitHub (lista dos commits novos e o comando de atualização), migrations pendentes, versões de PHP/Apache/PostgreSQL/OpenSSL/bibliotecas, pacotes do Debian com atualização (destacando as de segurança), reboot pendente, fail2ban, firewall, portas abertas, SSH, backup e um checklist de riscos (Cloudflare Flexible, acesso direto à origem, `APP_DEBUG`, permissões do `.env`, administradores sem 2FA, falhas de login…).
 
 O servidor web não roda `apt` nem lê o estado do sistema: os dados do host vêm de `/var/lib/opengraph/*.json`, gravados como root pelos timers `opengraph-host-status` (a cada 6 h) e `opengraph-backup` (diário).
+
+### Backup (Administração → Backup)
+
+- **Backup da aplicação** (Super Admin): todas as tabelas exportadas num snapshot consistente para `storage/backups/*.ogbak` (gzip, AES-256-GCM opcional com senha via Argon2id). Agenda por hora/dia/semana, retenção pelo número de backups, "Rodar backup agora", baixar, excluir e restaurar (do histórico ou de um arquivo enviado). O timer `opengraph-app-backup` (www-data) confere a agenda a cada 5 min.
+- **Verificação automática** de cada backup: SHA-256 do arquivo, contagem e hash de cada tabela, e uma **restauração de teste** num schema temporário do PostgreSQL (dentro de uma transação desfeita no final), relendo todos os registros e comparando com o backup. O status "verificado" só aparece se tudo for idêntico.
+- **Restauração**: antes é feito um backup de segurança dos dados atuais; a troca acontece numa única transação (se algo falhar, nada muda).
+- **Linha de comando**: `sudo -u www-data php bin/app-backup.php create|list|verify ID|restore ARQUIVO.ogbak [--password SENHA]` (sem limite de upload).
+- O `pg_dump` diário do servidor (`--backup`) continua existindo, agora também verificado com `pg_restore --list`, e aparece no mesmo painel.
 
 ### O que fazer fora do OpenGraph
 

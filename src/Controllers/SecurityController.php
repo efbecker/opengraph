@@ -390,8 +390,29 @@ final class SecurityController extends Controller
 
     private function checkBackup(?array $b, ?array $h): void
     {
+        // Application backups (Admin → Backup).
+        try {
+            $cfg = $this->db()->one('SELECT enabled FROM backup_settings WHERE id = 1');
+            $app = $this->db()->one("SELECT created_at, verify_status, extract(epoch FROM now() - created_at)::bigint AS age
+                                       FROM backups WHERE status = 'ok' AND kind IN ('manual', 'scheduled') ORDER BY id DESC LIMIT 1");
+            $failed = $this->db()->one("SELECT message FROM backups WHERE kind = 'scheduled' ORDER BY id DESC LIMIT 1");
+            if (!$cfg || !$cfg['enabled']) {
+                $this->add('warn', 'Backup', 'Backup automático da aplicação desligado', '', 'Ative em Administração → Backup.');
+            } elseif (!$app) {
+                $this->add('warn', 'Backup', 'Nenhum backup da aplicação ainda', '', 'Administração → Backup → "Rodar backup agora".');
+            } elseif ((int) $app['age'] > 8 * 86400) {
+                $this->add('crit', 'Backup', 'Último backup da aplicação tem mais de 8 dias', (string) ($failed['message'] ?? ''), 'Veja o histórico em Administração → Backup e: systemctl status opengraph-app-backup.timer');
+            } elseif ($app['verify_status'] === 'failed') {
+                $this->add('crit', 'Backup', 'O último backup da aplicação falhou na verificação', '', 'Administração → Backup.');
+            } else {
+                $this->add('ok', 'Backup', 'Backup da aplicação em dia' . ($app['verify_status'] === 'ok' ? ' e verificado' : ''), 'Último: ' . substr((string) $app['created_at'], 0, 16));
+            }
+        } catch (\PDOException) {
+            // migration 0005 pending: reported by the migrations check
+        }
+
         if ($b === null || empty($b['enabled'])) {
-            $this->add('warn', 'Backup', 'Backup automático do banco não configurado', 'Sem backup, uma falha de disco ou um ataque apaga dashboards, usuários e integrações.', 'Rode o install.sh com --backup (ou --harden) e copie /var/backups/opengraph para fora do servidor.');
+            $this->add('info', 'Backup', 'Backup completo do PostgreSQL (pg_dump) não configurado', 'Recomendado além do backup da aplicação: inclui a APP_KEY e roda como root.', 'Rode o install.sh com --backup (ou --harden) e copie /var/backups/opengraph para fora do servidor.');
             return;
         }
         $last = isset($b['last_success_at']) ? (int) strtotime((string) $b['last_success_at']) : 0;

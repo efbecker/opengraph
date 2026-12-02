@@ -10,6 +10,7 @@ use OpenGraph\Auth\TwoFactor;
 use OpenGraph\Controllers\AccountController;
 use OpenGraph\Controllers\AdminController;
 use OpenGraph\Controllers\AuthController;
+use OpenGraph\Controllers\BackupController;
 use OpenGraph\Controllers\BrandingController;
 use OpenGraph\Controllers\DashboardController;
 use OpenGraph\Controllers\SecurityController;
@@ -82,6 +83,7 @@ $zbx = new ZabbixController();
 $brand = new BrandingController();
 $account = new AccountController();
 $security = new SecurityController();
+$backup = new BackupController();
 
 // Setup wizard
 $r->get('/setup', [$setup, 'page']);
@@ -134,6 +136,16 @@ $r->get('/api/audit', [$admin, 'audit']);
 $r->get('/api/security/status', [$security, 'status']);
 $r->get('/api/security/updates', [$security, 'updates']);
 $r->put('/api/security/settings', [$security, 'saveSettings']);
+
+// Backups (Super Admin)
+$r->get('/api/backups', [$backup, 'index']);
+$r->put('/api/backups/settings', [$backup, 'saveSettings']);
+$r->post('/api/backups/run', [$backup, 'run']);
+$r->post('/api/backups/upload', [$backup, 'upload']);
+$r->post('/api/backups/{id}/verify', [$backup, 'verify']);
+$r->post('/api/backups/{id}/restore', [$backup, 'restore']);
+$r->get('/api/backups/{id}/download', [$backup, 'download']);
+$r->delete('/api/backups/{id}', [$backup, 'delete']);
 
 // Branding (Super Admin)
 $r->get('/api/branding', [$brand, 'show']);
