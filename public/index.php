@@ -1,0 +1,143 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * OpenGraph front controller. Apache rewrites every non-static request here.
+ */
+
+use OpenGraph\Auth\Auth;
+use OpenGraph\Controllers\AdminController;
+use OpenGraph\Controllers\AuthController;
+use OpenGraph\Controllers\DashboardController;
+use OpenGraph\Controllers\SetupController;
+use OpenGraph\Controllers\ZabbixController;
+use OpenGraph\Core\Env;
+use OpenGraph\Core\HttpException;
+use OpenGraph\Core\Request;
+use OpenGraph\Core\Response;
+use OpenGraph\Core\Router;
+use OpenGraph\Core\Session;
+
+require dirname(__DIR__) . '/src/bootstrap.php';
+
+$req = Request::fromGlobals();
+
+// Security headers (also set by Apache; duplicated here for other servers).
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()');
+header('Cross-Origin-Opener-Policy: same-origin');
+
+$isSandbox = $req->path === '/sandbox/widget';
+if ($isSandbox) {
+    // Widget runtime: rendered inside <iframe sandbox="allow-scripts"> (opaque origin).
+    // User JS may run here, but it has no cookies, no same-origin access and no network.
+    // 'self' is spelled out as the real origin because the sandboxed document has an opaque origin.
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+    $host = preg_replace('/[^A-Za-z0-9.\-:\[\]]/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''));
+    $self = "'self'" . ($host !== '' ? ' ' . ($https ? 'https' : 'http') . '://' . $host : '');
+    header("Content-Security-Policy: default-src 'none'; script-src $self 'unsafe-inline' 'unsafe-eval'; style-src $self 'unsafe-inline'; img-src $self data: blob:; font-src $self data:; connect-src 'none'; form-action 'none'; base-uri 'none'");
+    header('Cache-Control: public, max-age=300');
+    readfile(OG_ROOT . '/templates/sandbox.html');
+    exit;
+}
+
+header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'; object-src 'none'");
+header('X-Frame-Options: SAMEORIGIN');
+
+Session::start();
+
+// First run: everything goes to the installation wizard.
+if (!Env::isInstalled() && !str_starts_with($req->path, '/setup')) {
+    if ($req->isApi()) {
+        Response::json(['error' => 'OpenGraph ainda não foi instalado.', 'redirect' => '/setup'], 503);
+    }
+    Response::redirect('/setup');
+}
+
+$r = new Router();
+$setup = new SetupController();
+$auth = new AuthController();
+$admin = new AdminController();
+$dash = new DashboardController();
+$zbx = new ZabbixController();
+
+// Setup wizard
+$r->get('/setup', [$setup, 'page']);
+$r->post('/setup/api/test-db', [$setup, 'testDb']);
+$r->post('/setup/api/run', [$setup, 'run']);
+$r->post('/setup/api/migrate', [$setup, 'migrate']);
+$r->get('/setup/api/generate-password', [$setup, 'generatePassword']);
+
+// Pages
+$r->get('/', fn () => Response::redirect(Auth::user() ? '/dashboards' : '/login'));
+$r->get('/login', [$auth, 'loginPage']);
+$r->get('/forgot-password', [$auth, 'forgotPage']);
+$r->get('/reset-password', [$auth, 'resetPage']);
+$r->get('/dashboards', [$dash, 'listPage']);
+$r->get('/d/{uid}', [$dash, 'viewPage']);
+$r->get('/admin', [$admin, 'page']);
+
+// Auth API
+$r->post('/api/auth/login', [$auth, 'login']);
+$r->post('/api/auth/logout', [$auth, 'logout']);
+$r->post('/api/auth/forgot', [$auth, 'forgot']);
+$r->post('/api/auth/reset', [$auth, 'reset']);
+$r->get('/api/me', [$auth, 'me']);
+$r->post('/api/me/password', [$auth, 'changePassword']);
+
+// Admin API
+$r->get('/api/tenants', [$admin, 'tenants']);
+$r->post('/api/tenants', [$admin, 'saveTenant']);
+$r->put('/api/tenants/{id}', [$admin, 'saveTenant']);
+$r->delete('/api/tenants/{id}', [$admin, 'deleteTenant']);
+$r->get('/api/users', [$admin, 'users']);
+$r->post('/api/users', [$admin, 'saveUser']);
+$r->put('/api/users/{id}', [$admin, 'saveUser']);
+$r->delete('/api/users/{id}', [$admin, 'deleteUser']);
+$r->post('/api/users/{id}/unlock', [$admin, 'unlockUser']);
+$r->get('/api/smtp', [$admin, 'smtp']);
+$r->put('/api/smtp', [$admin, 'saveSmtp']);
+$r->post('/api/smtp/test', [$admin, 'testSmtp']);
+$r->get('/api/audit', [$admin, 'audit']);
+
+// Zabbix
+$r->get('/api/zabbix/connections', [$zbx, 'list']);
+$r->post('/api/zabbix/connections', [$zbx, 'save']);
+$r->put('/api/zabbix/connections/{id}', [$zbx, 'save']);
+$r->delete('/api/zabbix/connections/{id}', [$zbx, 'delete']);
+$r->post('/api/zabbix/connections/test', [$zbx, 'test']);
+$r->post('/api/zabbix/query', [$zbx, 'query']);
+$r->post('/api/zabbix/preview', [$zbx, 'preview']);
+
+// Dashboards & widgets
+$r->get('/api/dashboards', [$dash, 'index']);
+$r->post('/api/dashboards', [$dash, 'create']);
+$r->post('/api/dashboards/import', [$dash, 'import']);
+$r->get('/api/dashboards/{id}', [$dash, 'show']);
+$r->put('/api/dashboards/{id}', [$dash, 'update']);
+$r->delete('/api/dashboards/{id}', [$dash, 'destroy']);
+$r->get('/api/dashboards/{id}/export', [$dash, 'export']);
+$r->post('/api/dashboards/{id}/data', [$dash, 'data']);
+$r->post('/api/dashboards/{id}/widgets', [$dash, 'createWidget']);
+$r->put('/api/widgets/{id}', [$dash, 'updateWidget']);
+$r->delete('/api/widgets/{id}', [$dash, 'deleteWidget']);
+
+try {
+    $r->dispatch($req);
+} catch (HttpException $e) {
+    if ($e->status === 401 && !$req->isApi()) {
+        Response::redirect('/login?next=' . rawurlencode($req->path));
+    }
+    if ($req->isApi()) {
+        Response::json(['error' => $e->getMessage()] + $e->extra, $e->status);
+    }
+    Response::view('error', ['status' => $e->status, 'message' => $e->getMessage()], $e->status);
+} catch (\Throwable $e) {
+    error_log('[opengraph] ' . $e::class . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    $msg = Env::bool('APP_DEBUG') ? $e->getMessage() : 'Erro interno. Consulte o log do servidor.';
+    if ($req->isApi()) {
+        Response::json(['error' => $msg], 500);
+    }
+    Response::view('error', ['status' => 500, 'message' => $msg], 500);
+}

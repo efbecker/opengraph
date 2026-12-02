@@ -1,0 +1,289 @@
+// /admin — Central do Administrador
+import { get, post, put, del } from '../lib/api.js';
+import { $, $$, esc, html, raw, modal, toast, confirmDialog, formData, withLoading, fmtDate, generatePassword, bindPasswordMeter } from '../lib/ui.js';
+import { initShell } from '../lib/shell.js';
+
+initShell();
+
+const body = $('#tab-body');
+const ROLES = { super_admin: 'Super Admin', client_admin: 'Client Admin', noc_viewer: 'NOC Viewer' };
+let me = null;
+let tenants = [];
+
+async function loadTenants() {
+  tenants = (await get('/api/tenants')).tenants;
+  return tenants;
+}
+const tenantName = (id) => tenants.find((t) => Number(t.id) === Number(id))?.name || `#${id}`;
+const tenantOptions = (selected = []) => tenants.map((t) => `<option value="${t.id}" ${selected.map(Number).includes(Number(t.id)) ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+
+// ------------------------------------------------------------------ tenants
+async function renderTenants() {
+  await loadTenants();
+  body.innerHTML = html`
+    <div class="tab-toolbar"><p class="muted">Clientes isolam dashboards, usuários e integrações Zabbix (multi-tenant).</p>
+      <button class="btn primary" id="new-tenant">+ Novo cliente</button></div>
+    <div class="card"><table class="table">
+      <thead><tr><th>Nome</th><th>Slug</th><th>Usuários</th><th>Dashboards</th><th>Conexões Zabbix</th><th>Status</th><th></th></tr></thead>
+      <tbody>${tenants.length ? raw(tenants.map((t) => html`<tr>
+        <td><b>${t.name}</b><br><small class="muted">${t.description || ''}</small></td><td class="mono">${t.slug}</td>
+        <td>${t.users}</td><td>${t.dashboards}</td><td>${t.connections}</td>
+        <td>${raw(t.is_active ? '<span class="pill ok">ativo</span>' : '<span class="pill err">inativo</span>')}</td>
+        <td class="actions-cell"><button class="btn ghost sm" data-edit="${t.id}">Editar</button> <button class="btn danger sm" data-del="${t.id}">Excluir</button></td>
+      </tr>`).join('')) : raw('<tr><td colspan="7" class="muted center">Nenhum cliente.</td></tr>')}</tbody></table></div>`;
+  $('#new-tenant').onclick = () => tenantForm();
+  $$('[data-edit]', body).forEach((b) => { b.onclick = () => tenantForm(tenants.find((t) => String(t.id) === b.dataset.edit)); });
+  $$('[data-del]', body).forEach((b) => {
+    b.onclick = async () => {
+      const t = tenants.find((x) => String(x.id) === b.dataset.del);
+      if (!(await confirmDialog(`Excluir o cliente "${t.name}"? Todos os dashboards e conexões Zabbix dele serão removidos.`, { okText: 'Excluir' }))) return;
+      try { await del(`/api/tenants/${t.id}`); toast('Cliente excluído.', 'ok'); renderTenants(); } catch (e) { toast(e.message, 'err'); }
+    };
+  });
+}
+
+function tenantForm(t = null) {
+  const m = modal({
+    title: t ? 'Editar cliente' : 'Novo cliente',
+    body: html`<form class="form">
+      <label>Nome <input name="name" value="${t?.name || ''}" required maxlength="150"></label>
+      <label>Slug <input name="slug" value="${t?.slug || ''}" pattern="[a-z0-9][a-z0-9-]*" placeholder="gerado automaticamente"></label>
+      <label>Descrição <textarea name="description" rows="2">${t?.description || ''}</textarea></label>
+      <label class="inline"><input type="checkbox" name="is_active" ${raw(!t || t.is_active ? 'checked' : '')}> Ativo</label></form>`,
+    footer: '<button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-save>Salvar</button>',
+  });
+  m.el.querySelector('[data-x]').onclick = m.close;
+  m.el.querySelector('[data-save]').onclick = (ev) => withLoading(ev.currentTarget, async () => {
+    const f = m.el.querySelector('form');
+    if (!f.reportValidity()) return;
+    try {
+      await (t ? put(`/api/tenants/${t.id}`, formData(f)) : post('/api/tenants', formData(f)));
+      toast('Cliente salvo.', 'ok'); m.close(); renderTenants();
+    } catch (e) { toast(e.message, 'err'); }
+  });
+}
+
+// -------------------------------------------------------------------- users
+async function renderUsers() {
+  await loadTenants();
+  const users = (await get('/api/users')).users;
+  body.innerHTML = html`
+    <div class="tab-toolbar"><input type="search" class="sm" id="u-filter" placeholder="Filtrar por nome/e-mail…" style="max-width:280px">
+      <button class="btn primary" id="new-user">+ Novo usuário</button></div>
+    <div class="card"><table class="table" id="u-table">
+      <thead><tr><th>Usuário</th><th>Perfil</th><th>Clientes</th><th>Último login</th><th>Status</th><th></th></tr></thead>
+      <tbody>${raw(users.map((u) => html`<tr data-q="${(u.name + ' ' + u.email).toLowerCase()}">
+        <td><b>${u.name}</b><br><small class="muted">${u.email}</small></td>
+        <td><span class="badge role-${u.role}">${ROLES[u.role]}</span></td>
+        <td>${u.role === 'super_admin' ? raw('<span class="muted">todos</span>') : u.tenant_ids.map(tenantName).join(', ')}</td>
+        <td>${fmtDate(u.last_login_at)}<br><small class="muted mono">${u.last_login_ip || ''}</small></td>
+        <td>${raw(!u.is_active ? '<span class="pill err">bloqueado</span>' : u.locked ? '<span class="pill warn">travado (brute-force)</span>' : '<span class="pill ok">ativo</span>')}</td>
+        <td class="actions-cell">${raw(u.editable ? html`
+          ${raw(u.locked ? `<button class="btn ghost sm" data-unlock="${u.id}">Destravar</button>` : '')}
+          <button class="btn ghost sm" data-edit="${u.id}">Editar</button>
+          ${raw(Number(u.id) !== Number(me.id) ? `<button class="btn danger sm" data-del="${u.id}">Excluir</button>` : '')}` : '')}</td>
+      </tr>`).join(''))}</tbody></table></div>`;
+  $('#u-filter').oninput = (e) => {
+    const q = e.target.value.toLowerCase();
+    $$('#u-table tbody tr').forEach((tr) => { tr.hidden = !tr.dataset.q.includes(q); });
+  };
+  $('#new-user').onclick = () => userForm();
+  $$('[data-edit]', body).forEach((b) => { b.onclick = () => userForm(users.find((u) => String(u.id) === b.dataset.edit)); });
+  $$('[data-unlock]', body).forEach((b) => { b.onclick = async () => { try { await post(`/api/users/${b.dataset.unlock}/unlock`); toast('Conta destravada.', 'ok'); renderUsers(); } catch (e) { toast(e.message, 'err'); } }; });
+  $$('[data-del]', body).forEach((b) => {
+    b.onclick = async () => {
+      const u = users.find((x) => String(x.id) === b.dataset.del);
+      if (!(await confirmDialog(`Excluir o usuário ${u.email}?`, { okText: 'Excluir' }))) return;
+      try { await del(`/api/users/${u.id}`); toast('Usuário excluído.', 'ok'); renderUsers(); } catch (e) { toast(e.message, 'err'); }
+    };
+  });
+}
+
+function userForm(u = null) {
+  const isSuper = me.role === 'super_admin';
+  const roles = isSuper ? Object.entries(ROLES) : [['noc_viewer', ROLES.noc_viewer]];
+  const m = modal({
+    title: u ? 'Editar usuário' : 'Novo usuário',
+    body: html`<form class="form grid-2" autocomplete="off">
+      <label>Nome <input name="name" value="${u?.name || ''}" required></label>
+      <label>E-mail <input type="email" name="email" value="${u?.email || ''}" required></label>
+      <label>Perfil <select name="role">${raw(roles.map(([k, v]) => `<option value="${k}" ${u?.role === k ? 'selected' : ''}>${v}</option>`).join(''))}</select></label>
+      <label class="inline" style="align-self:center"><input type="checkbox" name="is_active" ${raw(!u || u.is_active ? 'checked' : '')}> Conta ativa</label>
+      <label class="span-2 tenants-field">Clientes vinculados <select name="tenant_ids" multiple size="5">${raw(tenantOptions(u?.tenant_ids || []))}</select>
+        <small class="hint">Ctrl/Cmd + clique para selecionar vários.</small></label>
+      <label class="span-2">${u ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial'}
+        <div class="input-group"><input name="password" type="text" class="mono" autocomplete="new-password" ${raw(u ? '' : 'required')}>
+        <button type="button" class="btn ghost" data-gen>Gerar</button></div></label>
+      <div class="span-2 pw-meter"><span></span></div>
+      </form>`,
+    footer: '<button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-save>Salvar</button>',
+  });
+  const f = m.el.querySelector('form');
+  const roleSel = f.querySelector('[name=role]');
+  const syncRole = () => { f.querySelector('.tenants-field').hidden = roleSel.value === 'super_admin'; };
+  roleSel.onchange = syncRole; syncRole();
+  bindPasswordMeter(f.querySelector('[name=password]'), f.querySelector('.pw-meter span'));
+  f.querySelector('[data-gen]').onclick = () => { const p = f.querySelector('[name=password]'); p.value = generatePassword(20); p.dispatchEvent(new Event('input')); };
+  m.el.querySelector('[data-x]').onclick = m.close;
+  m.el.querySelector('[data-save]').onclick = (ev) => withLoading(ev.currentTarget, async () => {
+    if (!f.reportValidity()) return;
+    const d = formData(f);
+    d.tenant_ids = (d.tenant_ids || []).map(Number);
+    try {
+      await (u ? put(`/api/users/${u.id}`, d) : post('/api/users', d));
+      toast('Usuário salvo.', 'ok'); m.close(); renderUsers();
+    } catch (e) { toast(e.message, 'err'); }
+  });
+}
+
+// ------------------------------------------------------------------- zabbix
+async function renderZabbix() {
+  await loadTenants();
+  const conns = (await get('/api/zabbix/connections')).connections;
+  body.innerHTML = html`
+    <div class="tab-toolbar"><p class="muted">Tokens e senhas são criptografados com AES-256-GCM e nunca chegam ao navegador.</p>
+      <button class="btn primary" id="new-conn">+ Nova integração</button></div>
+    <div class="card"><table class="table">
+      <thead><tr><th>Nome</th><th>Cliente</th><th>URL</th><th>Auth</th><th>Versão</th><th>Cache</th><th>Último teste</th><th></th></tr></thead>
+      <tbody>${conns.length ? raw(conns.map((c) => html`<tr>
+        <td><b>${c.name}</b> ${raw(c.is_active ? '' : '<span class="pill err">inativa</span>')}</td><td>${c.tenant_name}</td>
+        <td class="mono small">${c.url}${raw(c.verify_ssl ? '' : ' <span class="pill warn">SSL ignorado</span>')}</td>
+        <td>${c.auth_type === 'token' ? 'API Token' : 'Usuário/Senha'}</td><td>${c.zabbix_version || '—'}</td><td>${c.cache_ttl_s}s</td>
+        <td>${raw(c.last_test_at ? `<span class="pill ${c.last_test_ok ? 'ok' : 'err'}">${c.last_test_ok ? 'OK' : 'falhou'}</span>` : '—')}<br><small class="muted">${fmtDate(c.last_test_at)}</small></td>
+        <td class="actions-cell"><button class="btn ghost sm" data-test="${c.id}">Testar</button> <button class="btn ghost sm" data-edit="${c.id}">Editar</button> <button class="btn danger sm" data-del="${c.id}">Excluir</button></td>
+      </tr>`).join('')) : raw('<tr><td colspan="8" class="muted center">Nenhuma integração cadastrada.</td></tr>')}</tbody></table></div>`;
+  $('#new-conn').onclick = () => connForm();
+  $$('[data-edit]', body).forEach((b) => { b.onclick = () => connForm(conns.find((c) => String(c.id) === b.dataset.edit)); });
+  $$('[data-test]', body).forEach((b) => { b.onclick = (ev) => withLoading(ev.currentTarget, async () => { await runTest({ id: Number(b.dataset.test) }); renderZabbix(); }); });
+  $$('[data-del]', body).forEach((b) => {
+    b.onclick = async () => {
+      const c = conns.find((x) => String(x.id) === b.dataset.del);
+      if (!(await confirmDialog(`Excluir a integração "${c.name}"? Painéis que a usam ficarão sem dados.`, { okText: 'Excluir' }))) return;
+      try { await del(`/api/zabbix/connections/${c.id}`); toast('Integração excluída.', 'ok'); renderZabbix(); } catch (e) { toast(e.message, 'err'); }
+    };
+  });
+}
+
+async function runTest(payload, target = null) {
+  try {
+    const r = await post('/api/zabbix/connections/test', payload, { allowNotOk: true });
+    const msg = r.ok
+      ? `✔ Conectado — Zabbix ${r.version} · ${r.latency_ms} ms (apiinfo ${r.latency_version_ms} ms + host.get ${r.latency_host_ms} ms) · ${r.auth}${r.sample_host ? ` · host: ${r.sample_host}` : ''}`
+      : `✖ ${r.error}`;
+    if (target) { target.textContent = msg; target.className = `alert ${r.ok ? '' : 'error'}`; target.hidden = false; }
+    toast(msg, r.ok ? 'ok' : 'err', 7000);
+  } catch (e) {
+    if (target) { target.textContent = '✖ ' + e.message; target.className = 'alert error'; target.hidden = false; }
+    toast(e.message, 'err');
+  }
+}
+
+function connForm(c = null) {
+  const m = modal({
+    title: c ? 'Editar integração Zabbix' : 'Nova integração Zabbix',
+    body: html`<form class="form grid-2" autocomplete="off">
+      <label>Nome amigável <input name="name" value="${c?.name || ''}" required placeholder="Zabbix Produção"></label>
+      <label>Cliente <select name="tenant_id" required>${raw(tenantOptions(c ? [c.tenant_id] : []))}</select></label>
+      <label class="span-2">URL da API <input name="url" value="${c?.url || ''}" required placeholder="https://zabbix.exemplo.com/api_jsonrpc.php"></label>
+      <label>Autenticação <select name="auth_type">
+        <option value="token" ${raw(c?.auth_type !== 'userpass' ? 'selected' : '')}>API Token (Bearer — Zabbix 6.4/7.x/8.x)</option>
+        <option value="userpass" ${raw(c?.auth_type === 'userpass' ? 'selected' : '')}>Usuário / Senha</option></select></label>
+      <label class="userpass">Usuário <input name="username" value="${c?.username || ''}"></label>
+      <label class="span-2"><span class="secret-label">API Token</span>
+        <input name="secret" type="password" autocomplete="new-password" placeholder="${c ? '•••••• (mantido — preencha para trocar)' : ''}"></label>
+      <label>Timeout (s) <input name="timeout_s" type="number" min="1" max="120" value="${c?.timeout_s ?? 10}"></label>
+      <label>Cache TTL (s) <input name="cache_ttl_s" type="number" min="0" max="3600" value="${c?.cache_ttl_s ?? 30}"></label>
+      <label class="inline"><input type="checkbox" name="ignore_ssl" ${raw(c && !c.verify_ssl ? 'checked' : '')}> Ignorar validação SSL (certificado interno)</label>
+      <label class="inline"><input type="checkbox" name="is_active" ${raw(!c || c.is_active ? 'checked' : '')}> Ativa</label>
+      <div class="span-2" data-result hidden></div></form>`,
+    footer: '<button class="btn ghost" data-test>Testar Conexão</button><span style="flex:1"></span><button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-save>Salvar</button>',
+  });
+  const f = m.el.querySelector('form');
+  const sync = () => {
+    const up = f.auth_type.value === 'userpass';
+    f.querySelector('.userpass').hidden = !up;
+    f.querySelector('.secret-label').textContent = up ? 'Senha' : 'API Token';
+  };
+  f.auth_type.onchange = sync; sync();
+  const payload = () => ({ ...formData(f), id: c?.id || 0 });
+  m.el.querySelector('[data-x]').onclick = m.close;
+  m.el.querySelector('[data-test]').onclick = (ev) => withLoading(ev.currentTarget, () => runTest(payload(), f.querySelector('[data-result]')));
+  m.el.querySelector('[data-save]').onclick = (ev) => withLoading(ev.currentTarget, async () => {
+    if (!f.reportValidity()) return;
+    try {
+      await (c ? put(`/api/zabbix/connections/${c.id}`, payload()) : post('/api/zabbix/connections', payload()));
+      toast('Integração salva.', 'ok'); m.close(); renderZabbix();
+    } catch (e) { toast(e.message, 'err'); }
+  });
+}
+
+// --------------------------------------------------------------------- SMTP
+async function renderSmtp() {
+  const s = (await get('/api/smtp')).smtp;
+  body.innerHTML = html`<div class="card" style="max-width:820px">
+    <form class="form grid-2" id="smtp-form" autocomplete="off">
+      <label>Host SMTP <input name="host" value="${s.host}" required placeholder="smtp.exemplo.com"></label>
+      <label>Porta <select name="port">${raw([25, 465, 587, 2525].map((p) => `<option ${Number(s.port) === p ? 'selected' : ''}>${p}</option>`).join(''))}</select></label>
+      <label>Segurança <select name="security">
+        ${raw([['none', 'Nenhuma'], ['ssl', 'SSL/TLS (465)'], ['starttls', 'STARTTLS (587)']].map(([k, v]) => `<option value="${k}" ${s.security === k ? 'selected' : ''}>${v}</option>`).join(''))}</select></label>
+      <label>Timeout (s) <input name="timeout_s" type="number" min="1" max="120" value="${s.timeout_s}"></label>
+      <label>Usuário <input name="username" value="${s.username || ''}" autocomplete="off"></label>
+      <label>Senha <input name="password" type="password" autocomplete="new-password" placeholder="${s.has_password ? '•••••• (mantida — preencha para trocar)' : ''}"></label>
+      <label>E-mail do remetente (From) <input name="from_email" type="email" value="${s.from_email}" required></label>
+      <label>Nome do remetente <input name="from_name" value="${s.from_name}"></label>
+      <label class="inline"><input type="checkbox" name="verify_ssl" ${raw(s.verify_ssl ? 'checked' : '')}> Validar certificado TLS</label>
+      ${raw(s.has_password ? '<label class="inline"><input type="checkbox" name="clear_password"> Remover senha salva</label>' : '<span></span>')}
+      <div class="span-2 row gap"><button type="button" class="btn primary" id="smtp-save">Salvar</button></div>
+    </form>
+    <hr style="border-color:var(--line);margin:1.4rem 0">
+    <h3>Enviar e-mail de teste</h3>
+    <div class="input-group" style="max-width:520px"><input type="email" id="smtp-to" placeholder="destinatario@exemplo.com" value="${me.email}">
+      <button class="btn ghost" id="smtp-test">Enviar e-mail de teste</button></div>
+    <p class="hint">O teste usa os valores do formulário (mesmo sem salvar). Em caso de falha, o handshake SMTP completo é exibido.</p>
+    <pre class="console" id="smtp-log" hidden style="height:260px"></pre></div>`;
+  const f = $('#smtp-form');
+  $('#smtp-save').onclick = (ev) => withLoading(ev.currentTarget, async () => {
+    if (!f.reportValidity()) return;
+    try { await put('/api/smtp', formData(f)); toast('Configuração SMTP salva.', 'ok'); renderSmtp(); } catch (e) { toast(e.message, 'err'); }
+  });
+  $('#smtp-test').onclick = (ev) => withLoading(ev.currentTarget, async () => {
+    if (!f.reportValidity()) return;
+    const log = $('#smtp-log');
+    log.hidden = false; log.textContent = 'Enviando…';
+    try {
+      const r = await post('/api/smtp/test', { ...formData(f), to: $('#smtp-to').value }, { allowNotOk: true });
+      log.textContent = (r.transcript || []).join('\n') + (r.ok ? `\n\n✔ Enviado em ${r.elapsed_ms} ms.` : `\n\n✖ ${r.error}`);
+      toast(r.ok ? 'E-mail de teste enviado.' : r.error, r.ok ? 'ok' : 'err');
+    } catch (e) { log.textContent = (e.body?.transcript || []).join('\n') + '\n\n✖ ' + e.message; toast(e.message, 'err'); }
+  });
+}
+
+// -------------------------------------------------------------------- audit
+async function renderAudit() {
+  const logs = (await get('/api/audit?limit=200')).logs;
+  body.innerHTML = html`<div class="card"><table class="table">
+    <thead><tr><th>Data</th><th>Usuário</th><th>Ação</th><th>Entidade</th><th>Cliente</th><th>IP</th><th>Detalhes</th></tr></thead>
+    <tbody>${logs.length ? raw(logs.map((l) => html`<tr><td class="small">${fmtDate(l.created_at)}</td><td>${l.user_email || '—'}</td>
+      <td><span class="badge">${l.action}</span></td><td class="small">${l.entity || ''} ${l.entity_id ? '#' + l.entity_id : ''}</td>
+      <td class="small">${l.tenant_name || ''}</td><td class="mono small">${l.ip || ''}</td>
+      <td class="mono small" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${l.details && Object.keys(l.details).length ? JSON.stringify(l.details) : ''}</td></tr>`).join(''))
+      : raw('<tr><td colspan="7" class="muted center">Sem registros.</td></tr>')}</tbody></table></div>`;
+}
+
+// --------------------------------------------------------------------- tabs
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, smtp: renderSmtp, audit: renderAudit };
+
+async function open(tab) {
+  $$('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  history.replaceState(null, '', `#${tab}`);
+  body.innerHTML = '<div class="skeleton"></div>';
+  try { await renderers[tab](); } catch (e) { body.innerHTML = `<div class="alert error">${esc(e.message)}</div>`; }
+}
+
+(async () => {
+  me = (await get('/api/me')).user;
+  const tabs = $$('#admin-tabs button').map((b) => b.dataset.tab);
+  $$('#admin-tabs button').forEach((b) => { b.onclick = () => open(b.dataset.tab); });
+  const wanted = location.hash.slice(1);
+  open(tabs.includes(wanted) ? wanted : tabs[0]);
+})();
