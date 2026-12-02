@@ -241,6 +241,17 @@ SQL
   c_ok "$DB_SUMMARY"
 fi
 
+# ----------------------------------------------------------------------------- migrations (upgrade)
+# Reinstalação/atualização de um OpenGraph já configurado: aplica migrations pendentes.
+if [[ -f "$APP_DIR/config/.env" ]]; then
+  c_info "Aplicando migrations pendentes do banco…"
+  if runuser -u www-data -- php "$APP_DIR/bin/migrate.php"; then
+    c_ok "Banco de dados atualizado."
+  else
+    c_warn "Falha ao aplicar migrations. Rode manualmente: sudo -u www-data php ${APP_DIR}/bin/migrate.php"
+  fi
+fi
+
 # ----------------------------------------------------------------------------- setup token
 TOKEN=""
 if [[ ! -f "$APP_DIR/config/.env" ]]; then

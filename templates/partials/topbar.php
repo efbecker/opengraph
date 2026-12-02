@@ -1,11 +1,15 @@
 <?php
 /** @var array $user */
+use OpenGraph\Branding\Branding;
 use function OpenGraph\Core\{e, asset};
 $roles = ['super_admin' => 'Super Admin', 'client_admin' => 'Client Admin', 'noc_viewer' => 'NOC Viewer'];
 $active = $active ?? '';
 ?>
 <header class="topbar" id="topbar">
-  <a class="brand" href="/dashboards"><img src="<?= asset('img/logo.svg') ?>" alt="" width="26" height="26"><span>OpenGraph</span></a>
+  <a class="brand<?= Branding::hasCustomLogo() ? ' custom-logo' : '' ?>" href="/dashboards" title="<?= e(Branding::name()) ?>">
+    <img src="<?= e(Branding::logoUrl()) ?>" alt="<?= e(Branding::name()) ?>"<?= Branding::hasCustomLogo() ? '' : ' width="26" height="26"' ?>>
+    <?php if (!Branding::hasCustomLogo() || Branding::get()['show_name_with_logo']): ?><span><?= e(Branding::name()) ?></span><?php endif; ?>
+  </a>
   <nav class="nav">
     <a href="/dashboards" class="<?= $active === 'dashboards' ? 'active' : '' ?>">Dashboards</a>
     <?php if (in_array($user['role'], ['super_admin', 'client_admin'], true)): ?>

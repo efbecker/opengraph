@@ -6,8 +6,8 @@ $scripts = ['js/pages/auth.js'];
 include __DIR__ . '/partials/head.php';
 ?>
 <main class="auth-card">
-  <div class="auth-brand"><img src="/assets/img/logo.svg" alt="" width="34" height="34"> OpenGraph</div>
-  <p class="muted center">Dashboards NOC alimentados pelo Zabbix</p>
+  <?php include __DIR__ . '/partials/auth-brand.php'; ?>
+  <?php if (\OpenGraph\Branding\Branding::get()['tagline'] !== ''): ?><p class="muted center"><?= e(\OpenGraph\Branding\Branding::get()['tagline']) ?></p><?php endif; ?>
   <form id="login-form" class="form" novalidate>
     <input type="hidden" name="next" value="<?= e($next) ?>">
     <label>E-mail

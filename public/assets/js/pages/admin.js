@@ -2,6 +2,7 @@
 import { get, post, put, del } from '../lib/api.js';
 import { $, $$, esc, html, raw, modal, toast, confirmDialog, formData, withLoading, fmtDate, generatePassword, bindPasswordMeter } from '../lib/ui.js';
 import { initShell } from '../lib/shell.js';
+import { renderBranding } from './admin-branding.js';
 
 initShell();
 
@@ -271,7 +272,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, smtp: renderSmtp, audit: renderAudit };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, smtp: renderSmtp, branding: () => renderBranding(body), audit: renderAudit };
 
 async function open(tab) {
   $$('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
