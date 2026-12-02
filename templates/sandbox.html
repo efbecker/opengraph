@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>OpenGraph widget</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; height: 100%; background: transparent; color: #dbe4f0;
+    font: 14px/1.4 "Inter", "Segoe UI", Roboto, system-ui, sans-serif; overflow: hidden; }
+  #og-root { position: absolute; inset: 0; overflow: auto; }
+  #og-error { position: absolute; inset: auto 6px 6px 6px; background: rgba(229,62,62,.92); color: #fff;
+    font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; display: none; z-index: 99; }
+</style>
+</head>
+<body>
+<div id="og-root"></div>
+<div id="og-error"></div>
+<script src="/assets/vendor/echarts/echarts.min.js"></script>
+<script src="/assets/js/sandbox/og-runtime.js"></script>
+</body>
+</html>

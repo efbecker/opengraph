@@ -1,0 +1,461 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenGraph\Controllers;
+
+use OpenGraph\Auth\Auth;
+use OpenGraph\Core\Audit;
+use OpenGraph\Core\HttpException;
+use OpenGraph\Core\Request;
+use OpenGraph\Core\Response;
+use OpenGraph\Core\Session;
+use OpenGraph\Zabbix\ZabbixService;
+
+final class DashboardController extends Controller
+{
+    private const MAX_CODE = 262144; // 256 KiB per html/css/js block
+    private const RANGES = ['15m', '1h', '6h', '24h', '7d', '30d'];
+    private const REFRESH = ['5s', '10s', '30s', '1m', '5m', 'off'];
+
+    // -------------------------------------------------------------- pages
+
+    public function listPage(Request $req): void
+    {
+        $u = Auth::user() ?? Response::redirect('/login?next=/dashboards');
+        Response::view('dashboards', ['user' => $u]);
+    }
+
+    public function viewPage(Request $req): void
+    {
+        $uid = $req->param('uid');
+        $u = Auth::user() ?? Response::redirect('/login?next=' . rawurlencode('/d/' . $uid));
+        if (!preg_match('/^[0-9a-f-]{36}$/', $uid)) {
+            throw new HttpException(404, 'Dashboard não encontrado.');
+        }
+        $d = $this->db()->one('SELECT id, tenant_id, title FROM dashboards WHERE uid = :u', ['u' => $uid]);
+        if (!$d) {
+            throw new HttpException(404, 'Dashboard não encontrado.');
+        }
+        Auth::requireTenant($u, (int) $d['tenant_id']);
+        Response::view('dashboard', ['user' => $u, 'dashboard' => $d]);
+    }
+
+    // -------------------------------------------------------------- helpers
+
+    /** @return array<string,mixed> */
+    private function load(array $u, int $id, bool $edit = false): array
+    {
+        $d = $this->db()->one('SELECT * FROM dashboards WHERE id = :id', ['id' => $id]);
+        if (!$d) {
+            throw new HttpException(404, 'Dashboard não encontrado.');
+        }
+        $edit ? Auth::requireTenantEditor($u, (int) $d['tenant_id']) : Auth::requireTenant($u, (int) $d['tenant_id']);
+        $d['settings'] = self::jsonCol($d['settings']);
+        return $d;
+    }
+
+    private function settings(mixed $s): array
+    {
+        $s = is_array($s) ? $s : [];
+        return [
+            'timeRange' => in_array($s['timeRange'] ?? '', self::RANGES, true) ? $s['timeRange'] : '1h',
+            'refresh' => in_array($s['refresh'] ?? '', self::REFRESH, true) ? $s['refresh'] : '30s',
+            'cellHeight' => max(20, min(200, (int) ($s['cellHeight'] ?? 60))),
+            'columns' => 12,
+            'background' => preg_match('/^#[0-9a-fA-F]{3,8}$/', (string) ($s['background'] ?? '')) ? $s['background'] : null,
+        ];
+    }
+
+    private static function grid(mixed $g): array
+    {
+        $g = is_array($g) ? $g : [];
+        return [
+            'x' => max(0, min(11, (int) ($g['x'] ?? 0))),
+            'y' => max(0, min(1000, (int) ($g['y'] ?? 0))),
+            'w' => max(1, min(12, (int) ($g['w'] ?? 4))),
+            'h' => max(1, min(100, (int) ($g['h'] ?? 4))),
+        ];
+    }
+
+    /** @return list<array<string,mixed>> */
+    public static function sanitizeMetrics(array $metrics): array
+    {
+        $out = [];
+        $seen = [];
+        $ids = static function (mixed $v): array {
+            $v = is_array($v) ? $v : ($v === null || $v === '' ? [] : [$v]);
+            return array_values(array_slice(array_filter(array_map('strval', $v), 'ctype_digit'), 0, 500));
+        };
+        $text = static fn (mixed $v, int $n = 255) => mb_substr(is_scalar($v) ? (string) $v : '', 0, $n);
+        foreach (array_slice($metrics, 0, 100) as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $alias = (string) ($m['alias'] ?? '');
+            if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $alias)) {
+                throw new HttpException(422, "Alias inválido: \"$alias\" (use letras, números e _; ex: cpu_load).");
+            }
+            if (isset($seen[$alias])) {
+                throw new HttpException(422, "Alias duplicado: $alias.");
+            }
+            $seen[$alias] = true;
+            $type = in_array($m['type'] ?? 'item', ['item', 'triggers', 'hosts'], true) ? ($m['type'] ?? 'item') : 'item';
+            $out[] = array_filter([
+                'alias' => $alias,
+                'type' => $type,
+                'connection_id' => (int) ($m['connection_id'] ?? 0),
+                'groupids' => $ids($m['groupids'] ?? null),
+                'hostids' => $ids($m['hostids'] ?? null),
+                'itemid' => $type === 'item' ? $ids($m['itemid'] ?? null) : [],
+                'triggerids' => $type === 'triggers' ? $ids($m['triggerids'] ?? null) : [],
+                'min_severity' => isset($m['min_severity']) ? max(0, min(5, (int) $m['min_severity'])) : null,
+                'limit' => isset($m['limit']) ? max(1, min(1000, (int) $m['limit'])) : null,
+                'history' => isset($m['history']) ? (bool) $m['history'] : null,
+                'label' => $text($m['label'] ?? ''),
+                'group_name' => $text($m['group_name'] ?? ''),
+                'host_name' => $text($m['host_name'] ?? ''),
+                'item_name' => $text($m['item_name'] ?? '', 1000),
+            ], fn ($v) => $v !== null && $v !== '' && $v !== []);
+        }
+        return $out;
+    }
+
+    private function assertMetricConnections(array $metrics, int $tenantId): void
+    {
+        $ids = array_unique(array_map(fn ($m) => (int) ($m['connection_id'] ?? 0), $metrics));
+        foreach ($ids as $id) {
+            $t = $this->db()->scalar('SELECT tenant_id FROM zabbix_connections WHERE id = :id', ['id' => $id]);
+            if ($t === null || (int) $t !== $tenantId) {
+                throw new HttpException(422, 'Métrica referencia conexão Zabbix inexistente ou de outro cliente.');
+            }
+        }
+    }
+
+    private function code(mixed $c): array
+    {
+        $c = is_array($c) ? $c : [];
+        $out = [];
+        foreach (['html', 'css', 'js'] as $k) {
+            $v = is_string($c[$k] ?? null) ? $c[$k] : '';
+            if (strlen($v) > self::MAX_CODE) {
+                throw new HttpException(413, "Código $k excede 256 KiB.");
+            }
+            $out[$k] = $v;
+        }
+        return $out;
+    }
+
+    private static function options(mixed $o): array
+    {
+        $o = is_array($o) ? $o : [];
+        return [
+            'template' => preg_replace('/[^a-z0-9\-]/', '', (string) ($o['template'] ?? '')),
+            'showTitle' => (bool) ($o['showTitle'] ?? true),
+            'transparent' => (bool) ($o['transparent'] ?? false),
+        ];
+    }
+
+    private function widgetRow(array $w): array
+    {
+        return [
+            'id' => (int) $w['id'],
+            'uid' => $w['uid'],
+            'title' => $w['title'],
+            'grid' => self::jsonCol($w['grid']),
+            'metrics' => self::jsonCol($w['metrics']),
+            'code' => self::jsonCol($w['code']),
+            'options' => self::jsonCol($w['options']),
+        ];
+    }
+
+    // -------------------------------------------------------------- dashboards
+
+    public function index(Request $req): void
+    {
+        $u = Auth::require($req);
+        $ids = $u['tenant_ids'] ?: [0];
+        $rows = $this->db()->all(
+            "SELECT d.id, d.uid, d.title, d.description, d.tenant_id, t.name AS tenant_name, d.updated_at,
+                    (SELECT count(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widgets
+               FROM dashboards d JOIN tenants t ON t.id = d.tenant_id
+              WHERE d.tenant_id = ANY(CAST(:ids AS bigint[])) AND t.is_active
+              ORDER BY t.name, d.title",
+            ['ids' => '{' . implode(',', $ids) . '}']
+        );
+        Response::json(['dashboards' => $rows, 'can_edit' => Auth::canEdit($u)]);
+    }
+
+    public function show(Request $req): void
+    {
+        $u = Auth::require($req);
+        $d = $this->load($u, $req->intParam('id'));
+        $widgets = array_map([$this, 'widgetRow'], $this->db()->all(
+            'SELECT * FROM widgets WHERE dashboard_id = :d ORDER BY (grid->>\'y\')::int, (grid->>\'x\')::int, id',
+            ['d' => $d['id']]
+        ));
+        $tenant = $this->db()->scalar('SELECT name FROM tenants WHERE id = :id', ['id' => $d['tenant_id']]);
+        Response::json([
+            'dashboard' => [
+                'id' => (int) $d['id'], 'uid' => $d['uid'], 'title' => $d['title'], 'description' => $d['description'],
+                'tenant_id' => (int) $d['tenant_id'], 'tenant_name' => $tenant, 'settings' => $this->settings($d['settings']),
+                'updated_at' => $d['updated_at'],
+            ],
+            'widgets' => $widgets,
+            'can_edit' => Auth::canEdit($u) && Auth::hasTenant($u, (int) $d['tenant_id']),
+        ]);
+    }
+
+    public function create(Request $req): void
+    {
+        $u = Auth::requireRole($req, 'super_admin', 'client_admin');
+        Session::verifyCsrf($req);
+        $tenantId = $this->int($req, 'tenant_id');
+        Auth::requireTenantEditor($u, $tenantId);
+        $row = $this->db()->one(
+            'INSERT INTO dashboards (tenant_id, title, description, settings, created_by, updated_by)
+             VALUES (:t, :ti, :de, CAST(:s AS jsonb), :u, :u) RETURNING id, uid',
+            [
+                't' => $tenantId, 'ti' => $this->str($req, 'title', 200, true, 'Título'),
+                'de' => $this->str($req, 'description', 2000, false),
+                's' => json_encode($this->settings($req->input('settings'))), 'u' => (int) $u['id'],
+            ]
+        );
+        Audit::log($req, (int) $u['id'], 'dashboard.create', 'dashboard', $row['id'], [], $tenantId);
+        Response::json(['ok' => true, 'id' => (int) $row['id'], 'uid' => $row['uid']]);
+    }
+
+    /** PUT /api/dashboards/{id}: title/description/settings and grid layout of all widgets. */
+    public function update(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        $d = $this->load($u, $req->intParam('id'), true);
+        $layout = $req->input('layout');
+        $this->db()->transaction(function ($db) use ($req, $d, $u, $layout) {
+            $db->run(
+                'UPDATE dashboards SET title = :t, description = :de, settings = CAST(:s AS jsonb), updated_by = :u WHERE id = :id',
+                [
+                    't' => $this->str($req, 'title', 200, true, 'Título'),
+                    'de' => $this->str($req, 'description', 2000, false),
+                    's' => json_encode($this->settings($req->input('settings', $d['settings']))),
+                    'u' => (int) $u['id'], 'id' => $d['id'],
+                ]
+            );
+            if (is_array($layout)) {
+                foreach ($layout as $item) {
+                    if (!is_array($item) || !isset($item['id'])) {
+                        continue;
+                    }
+                    $db->run(
+                        'UPDATE widgets SET grid = CAST(:g AS jsonb) WHERE id = :id AND dashboard_id = :d',
+                        ['g' => json_encode(self::grid($item['grid'] ?? $item)), 'id' => (int) $item['id'], 'd' => $d['id']]
+                    );
+                }
+            }
+        });
+        Audit::log($req, (int) $u['id'], 'dashboard.update', 'dashboard', $d['id'], [], (int) $d['tenant_id']);
+        Response::json(['ok' => true]);
+    }
+
+    public function destroy(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        $d = $this->load($u, $req->intParam('id'), true);
+        $this->db()->run('DELETE FROM dashboards WHERE id = :id', ['id' => $d['id']]);
+        Audit::log($req, (int) $u['id'], 'dashboard.delete', 'dashboard', $d['id'], ['title' => $d['title']], (int) $d['tenant_id']);
+        Response::json(['ok' => true]);
+    }
+
+    // -------------------------------------------------------------- widgets
+
+    public function createWidget(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        $d = $this->load($u, $req->intParam('id'), true);
+        $metrics = self::sanitizeMetrics((array) $req->input('metrics', []));
+        $this->assertMetricConnections($metrics, (int) $d['tenant_id']);
+        $row = $this->db()->one(
+            'INSERT INTO widgets (dashboard_id, title, grid, metrics, code, options)
+             VALUES (:d, :t, CAST(:g AS jsonb), CAST(:m AS jsonb), CAST(:c AS jsonb), CAST(:o AS jsonb)) RETURNING *',
+            [
+                'd' => $d['id'], 't' => $this->str($req, 'title', 200, false) ?: 'Painel',
+                'g' => json_encode(self::grid($req->input('grid'))), 'm' => json_encode($metrics),
+                'c' => json_encode($this->code($req->input('code'))), 'o' => json_encode(self::options($req->input('options'))),
+            ]
+        );
+        $this->db()->run('UPDATE dashboards SET updated_by = :u WHERE id = :id', ['u' => $u['id'], 'id' => $d['id']]);
+        Audit::log($req, (int) $u['id'], 'widget.create', 'widget', $row['id'], ['dashboard' => (int) $d['id']], (int) $d['tenant_id']);
+        Response::json(['ok' => true, 'widget' => $this->widgetRow($row)]);
+    }
+
+    /** @return array{0:array,1:array} [widget, dashboard] */
+    private function loadWidget(array $u, int $id): array
+    {
+        $w = $this->db()->one('SELECT * FROM widgets WHERE id = :id', ['id' => $id]);
+        if (!$w) {
+            throw new HttpException(404, 'Painel não encontrado.');
+        }
+        return [$w, $this->load($u, (int) $w['dashboard_id'], true)];
+    }
+
+    public function updateWidget(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        [$w, $d] = $this->loadWidget($u, $req->intParam('id'));
+        $metrics = self::sanitizeMetrics((array) $req->input('metrics', []));
+        $this->assertMetricConnections($metrics, (int) $d['tenant_id']);
+        $row = $this->db()->one(
+            'UPDATE widgets SET title = :t, grid = CAST(:g AS jsonb), metrics = CAST(:m AS jsonb), code = CAST(:c AS jsonb), options = CAST(:o AS jsonb)
+              WHERE id = :id RETURNING *',
+            [
+                't' => $this->str($req, 'title', 200, false) ?: 'Painel',
+                'g' => json_encode(self::grid($req->input('grid', self::jsonCol($w['grid'])))),
+                'm' => json_encode($metrics), 'c' => json_encode($this->code($req->input('code'))),
+                'o' => json_encode(self::options($req->input('options'))), 'id' => $w['id'],
+            ]
+        );
+        Audit::log($req, (int) $u['id'], 'widget.update', 'widget', $w['id'], ['dashboard' => (int) $d['id']], (int) $d['tenant_id']);
+        Response::json(['ok' => true, 'widget' => $this->widgetRow($row)]);
+    }
+
+    public function deleteWidget(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        [$w, $d] = $this->loadWidget($u, $req->intParam('id'));
+        $this->db()->run('DELETE FROM widgets WHERE id = :id', ['id' => $w['id']]);
+        Audit::log($req, (int) $u['id'], 'widget.delete', 'widget', $w['id'], ['dashboard' => (int) $d['id']], (int) $d['tenant_id']);
+        Response::json(['ok' => true]);
+    }
+
+    // -------------------------------------------------------------- data
+
+    /**
+     * POST /api/dashboards/{id}/data {range}
+     * One round-trip per refresh for the whole dashboard; the server only
+     * queries what the saved widgets declare (viewers cannot craft queries).
+     */
+    public function data(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        $d = $this->load($u, $req->intParam('id'));
+        Session::close(); // don't hold the session lock while waiting for Zabbix
+        $range = (string) $req->input('range', $d['settings']['timeRange'] ?? '1h');
+        $only = $this->intList($req->input('widget_ids', []));
+        $widgets = $this->db()->all('SELECT id, metrics FROM widgets WHERE dashboard_id = :d', ['d' => $d['id']]);
+        $svc = new ZabbixService($this->db(), $this->crypto());
+        $zc = new ZabbixController();
+        $connCache = [];
+        $loader = function (int $id) use (&$connCache, $zc, $u, $d) {
+            return $connCache[$id] ??= $zc->authorisedConnection($u, $id, (int) $d['tenant_id']);
+        };
+        $out = [];
+        foreach ($widgets as $w) {
+            if ($only && !in_array((int) $w['id'], $only, true)) {
+                continue;
+            }
+            $metrics = self::jsonCol($w['metrics']) ?: [];
+            $out[(string) $w['id']] = $metrics ? $svc->resolveMetrics($metrics, $range, $loader) : new \stdClass();
+        }
+        Response::json(['widgets' => (object) $out, 'range' => $range, 'generated_at' => time()]);
+    }
+
+    // -------------------------------------------------------------- import / export
+
+    public function export(Request $req): void
+    {
+        $u = Auth::require($req);
+        $d = $this->load($u, $req->intParam('id'));
+        $connNames = [];
+        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t', ['t' => $d['tenant_id']]) as $c) {
+            $connNames[(int) $c['id']] = $c['name'];
+        }
+        $widgets = [];
+        foreach ($this->db()->all('SELECT * FROM widgets WHERE dashboard_id = :d ORDER BY id', ['d' => $d['id']]) as $w) {
+            $row = $this->widgetRow($w);
+            foreach ($row['metrics'] as &$m) {
+                $m['connection_name'] = $connNames[(int) ($m['connection_id'] ?? 0)] ?? null;
+            }
+            unset($m, $row['id'], $row['uid']);
+            $widgets[] = $row;
+        }
+        $payload = [
+            'format' => 'opengraph-dashboard',
+            'version' => 1,
+            'exported_at' => gmdate('c'),
+            'dashboard' => ['title' => $d['title'], 'description' => $d['description'], 'settings' => $this->settings($d['settings'])],
+            'widgets' => $widgets,
+        ];
+        $file = preg_replace('/[^A-Za-z0-9_-]+/', '-', $d['title']) . '.opengraph.json';
+        header('Content-Disposition: attachment; filename="' . $file . '"');
+        Audit::log($req, (int) $u['id'], 'dashboard.export', 'dashboard', $d['id'], [], (int) $d['tenant_id']);
+        Response::json($payload);
+    }
+
+    public function import(Request $req): void
+    {
+        $u = Auth::requireRole($req, 'super_admin', 'client_admin');
+        Session::verifyCsrf($req);
+        $tenantId = $this->int($req, 'tenant_id');
+        Auth::requireTenantEditor($u, $tenantId);
+        $data = $req->input('data');
+        if (!is_array($data) || ($data['format'] ?? '') !== 'opengraph-dashboard' || !is_array($data['dashboard'] ?? null)) {
+            throw new HttpException(422, 'Arquivo inválido: esperado JSON exportado pelo OpenGraph.');
+        }
+        $conns = [];
+        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t', ['t' => $tenantId]) as $c) {
+            $conns[mb_strtolower($c['name'])] = (int) $c['id'];
+        }
+        $warnings = [];
+        $result = $this->db()->transaction(function ($db) use ($data, $tenantId, $u, $conns, &$warnings) {
+            $title = mb_substr(trim((string) ($data['dashboard']['title'] ?? 'Importado')), 0, 190) ?: 'Importado';
+            $row = $db->one(
+                'INSERT INTO dashboards (tenant_id, title, description, settings, created_by, updated_by)
+                 VALUES (:t, :ti, :de, CAST(:s AS jsonb), :u, :u) RETURNING id, uid',
+                [
+                    't' => $tenantId, 'ti' => $title . ' (importado)', 'de' => mb_substr((string) ($data['dashboard']['description'] ?? ''), 0, 2000),
+                    's' => json_encode($this->settings($data['dashboard']['settings'] ?? [])), 'u' => (int) $u['id'],
+                ]
+            );
+            foreach (array_slice((array) ($data['widgets'] ?? []), 0, 200) as $w) {
+                if (!is_array($w)) {
+                    continue;
+                }
+                $metrics = [];
+                foreach ((array) ($w['metrics'] ?? []) as $m) {
+                    if (!is_array($m)) {
+                        continue;
+                    }
+                    $name = mb_strtolower((string) ($m['connection_name'] ?? ''));
+                    if ($name !== '' && isset($conns[$name])) {
+                        $m['connection_id'] = $conns[$name];
+                    } elseif (!in_array((int) ($m['connection_id'] ?? 0), $conns, true)) {
+                        if (!$conns) {
+                            $warnings[] = "Alias {$m['alias']}: nenhuma conexão Zabbix neste cliente.";
+                            continue;
+                        }
+                        $m['connection_id'] = reset($conns);
+                        $warnings[] = "Alias {$m['alias']}: conexão \"" . ($m['connection_name'] ?? '?') . '" não encontrada; usando a primeira conexão do cliente.';
+                    }
+                    $metrics[] = $m;
+                }
+                $db->run(
+                    'INSERT INTO widgets (dashboard_id, title, grid, metrics, code, options)
+                     VALUES (:d, :t, CAST(:g AS jsonb), CAST(:m AS jsonb), CAST(:c AS jsonb), CAST(:o AS jsonb))',
+                    [
+                        'd' => $row['id'], 't' => mb_substr((string) ($w['title'] ?? 'Painel'), 0, 200),
+                        'g' => json_encode(self::grid($w['grid'] ?? [])), 'm' => json_encode(self::sanitizeMetrics($metrics)),
+                        'c' => json_encode($this->code($w['code'] ?? [])), 'o' => json_encode(self::options($w['options'] ?? [])),
+                    ]
+                );
+            }
+            return $row;
+        });
+        Audit::log($req, (int) $u['id'], 'dashboard.import', 'dashboard', $result['id'], ['warnings' => count($warnings)], $tenantId);
+        Response::json(['ok' => true, 'id' => (int) $result['id'], 'uid' => $result['uid'], 'warnings' => $warnings]);
+    }
+}

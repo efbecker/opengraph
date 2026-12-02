@@ -1,0 +1,9 @@
+/config/.env
+/config/setup.token
+/storage/sessions/*
+!/storage/sessions/.gitkeep
+/storage/logs/*
+!/storage/logs/.gitkeep
+/tools/frontend-build/node_modules/
+.DS_Store
+*.swp

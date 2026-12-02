@@ -1,0 +1,28 @@
+{
+    "name": "opengraph/opengraph",
+    "description": "OpenGraph - NOC dashboards powered by the Zabbix JSON-RPC API",
+    "type": "project",
+    "require": {
+        "php": ">=8.3",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo_pgsql": "*",
+        "ext-sodium": "*",
+        "phpseclib/phpseclib": "^3.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "OpenGraph\\": "src/"
+        },
+        "files": [
+            "src/Core/Http.php"
+        ]
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "platform-check": false
+    }
+}

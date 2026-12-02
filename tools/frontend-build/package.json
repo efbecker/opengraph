@@ -1,0 +1,18 @@
+{
+  "name": "opengraph-frontend-vendor",
+  "private": true,
+  "description": "Builds the locally vendored frontend libraries into public/assets/vendor (no CDN needed at runtime).",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.9",
+    "@codemirror/lang-javascript": "^6.2.4",
+    "@codemirror/theme-one-dark": "^6.1.2",
+    "codemirror": "^6.0.2",
+    "echarts": "^6.1.0",
+    "esbuild": "^0.25.0",
+    "gridstack": "^14.1.1"
+  }
+}

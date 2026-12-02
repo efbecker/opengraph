@@ -1,0 +1,167 @@
+# OpenGraph
+
+Plataforma open source de **dashboards NOC** alimentada exclusivamente pela **API JSON-RPC do Zabbix**: uma alternativa enxuta ao Grafana, inspirada no plugin *HTML Graphics*. Cada painel aceita HTML5, CSS3 e JavaScript livres, com um SDK (`og`) injetado e dados entregues por um proxy seguro no backend.
+
+- **Stack:** Debian 13 · Apache2 (event + PHP-FPM) · **PHP 8.4** · PostgreSQL 17 (JSONB) · ES modules sem build step
+- **Frontend 100% local (funciona em rede isolada):** Apache ECharts 6, GridStack.js 14 e CodeMirror 6 vendorizados em `public/assets/vendor/`
+
+### Por que PHP 8.4 (e não FastAPI)?
+
+O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `public/`. Não é preciso um serviço systemd extra, nem reverse proxy, nem virtualenv. O Debian 13 já traz PHP 8.4 com `sodium` e Argon2id nos repositórios oficiais, e o `phpseclib3` (SSH/SFTP em PHP puro) vai junto em `vendor/`. Assim a instalação offline é só `install.sh`.
+
+---
+
+## 1. Árvore de diretórios (`/var/www/opengraph`)
+
+```
+/var/www/opengraph
+├── install.sh                    # instalador Debian 13 (Apache, PHP-FPM, vhost, permissões, token do /setup)
+├── deploy/apache/opengraph.conf  # vhost 80→443, headers de segurança, bloqueio de .env/src/migrations…
+├── migrations/
+│   └── schema.sql                # schema completo PostgreSQL (aplicado pelo /setup ou bin/migrate.php)
+├── config/                       # (www-data, 0750) .env gerado pelo /setup (0640) + setup.token
+├── storage/{sessions,logs}/      # (www-data, 0750) sessões PHP
+├── bin/
+│   ├── migrate.php               # aplica migrations pendentes (CLI)
+│   └── create-admin.php          # cria/recupera Super Admin (CLI de emergência)
+├── public/                       # ÚNICO diretório exposto pelo Apache (DocumentRoot)
+│   ├── index.php                 # front controller + rotas + CSP
+│   └── assets/
+│       ├── css/app.css           # tema Dark NOC
+│       ├── js/lib/               # api.js (fetch+CSRF), ui.js, shell.js
+│       ├── js/pages/             # setup, auth, admin, dashboards, dashboard
+│       ├── js/dashboard/         # widget-editor.js, widget-host.js, templates.js (5 templates)
+│       ├── js/sandbox/og-runtime.js   # SDK `og` executado dentro do iframe sandbox
+│       └── vendor/               # echarts, gridstack, codemirror (sem CDN)
+├── src/                          # backend (PSR-4 OpenGraph\)
+│   ├── Core/                     # Env, Database (PDO), Router, Http, Session/CSRF, Audit
+│   ├── Security/                 # Crypto (AES-256-GCM + HKDF), RateLimiter
+│   ├── Auth/Auth.php             # sessão, RBAC, Argon2id
+│   ├── Setup/                    # SetupService, Migrator, PostgresProvisioner (SSH+sudo), ScramSha256
+│   ├── Mail/                     # SmtpClient (log de handshake), Mailer
+│   ├── Zabbix/                   # ZabbixClient (JSON-RPC), ZabbixService (proxy+cache+resolver)
+│   └── Controllers/              # Setup, Auth, Admin, Dashboard, Zabbix
+├── templates/                    # views PHP + sandbox.html
+├── vendor/                       # phpseclib3 (commitado para instalação offline)
+└── tools/
+    ├── frontend-build/           # package.json + build.mjs que gera public/assets/vendor
+    └── dev/                      # router do `php -S` e mock do Zabbix para desenvolvimento
+```
+
+## 2. Instalação (Debian 13)
+
+```bash
+git clone https://github.com/efbecker/opengraph.git /opt/opengraph-src
+cd /opt/opengraph-src
+sudo ./install.sh --domain noc.exemplo.com            # + --with-local-db para PostgreSQL local
+#   --cert /etc/letsencrypt/live/.../fullchain.pem --key .../privkey.pem   (senão usa snakeoil)
+```
+
+O instalador:
+1. Valida Debian 13+, instala `apache2 php-fpm php-pgsql php-curl php-mbstring php-intl php-opcache`.
+2. Copia o código para `/var/www/opengraph` com **código root:www-data somente leitura**. Apenas `config/` e `storage/` são graváveis pelo `www-data`.
+3. Configura PHP-FPM (`expose_php=Off`, `allow_url_fopen=Off`, opcache), `mpm_event` + `proxy_fcgi` e o vhost `opengraph.conf`.
+4. Gera um **token de instalação** (`config/setup.token`), exigido pelo wizard. Assim ninguém na rede consegue concluir o `/setup` antes de você.
+
+Depois acesse `https://noc.exemplo.com/setup`.
+
+### Wizard `/setup`
+
+Enquanto `config/.env` não existir, **toda rota redireciona para `/setup`**. São 4 passos: requisitos → banco → admin → instalação, com log em tempo real (NDJSON em streaming).
+
+**Modo 1: banco local/existente.** Testa credenciais, aplica as migrations, cria o Super Admin, gera a `APP_KEY` e grava o `.env` (0640).
+
+**Modo 2: provisionar PostgreSQL remoto via SSH + sudo** (`src/Setup/PostgresProvisioner.php`):
+
+| # | Ação |
+|---|------|
+| 1 | Conecta via SSH (senha ou chave + passphrase), mostra o fingerprint SHA256 da chave do host (opcionalmente **verifica** contra o valor informado), valida `sudo` e exige Debian 13+ |
+| 2 | `DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y postgresql postgresql-contrib` (saída do apt transmitida linha a linha) |
+| 3 | `systemctl enable --now postgresql` |
+| 4 | Cria role (`NOSUPERUSER NOCREATEDB NOCREATEROLE`) e banco `UTF8`, revoga `PUBLIC`, concede só `CONNECT/TEMP/CREATE` no próprio banco |
+| 5 | `listen_addresses` no `postgresql.conf` (com backup `.og-bak`) |
+| 6 | Regra `hostssl db user CIDR scram-sha-256` no `pg_hba.conf` (idempotente) |
+| 7 | Se `ufw` ativo: `ufw allow proto tcp from CIDR to any port 5432`; se `nftables` ativo: regra no `inet filter input` + persistência em `/etc/nftables.conf` |
+| 8 | Restart, aguarda `pg_isready`, testa a conexão **a partir do servidor web**, roda as migrations, cria o Super Admin, gera a `APP_KEY` e salva o `.env` 0640 (www-data) |
+
+Decisões de segurança do provisionador:
+- A **senha do banco nunca trafega em texto claro**: o role é criado com um **verificador SCRAM-SHA-256 calculado localmente** (`ScramSha256.php`).
+- A senha do sudo vai por `printf` (builtin do shell) para `sudo -S`, então não aparece na lista de processos e nunca é logada.
+- O SQL é enviado por SFTP para um arquivo temporário 0600 e removido em seguida.
+
+Após a instalação, o `/setup` fica **bloqueado** e só reabre para **Super Admin autenticado** (status das migrations, aplicar pendentes, reconfigurar o banco preservando a `APP_KEY`).
+
+## 3. Segurança
+
+| Tema | Implementação |
+|---|---|
+| Senhas | Argon2id (64 MiB, t=4), rehash automático, política de 12+ caracteres com 3 classes |
+| Brute-force | Tabela `login_attempts`: 5 falhas/conta em 15 min bloqueiam a conta por 15 min; 20 falhas/IP bloqueiam o IP; tempo constante para e-mail inexistente |
+| Sessão | Cookie `og_session` `HttpOnly` + `Secure` + `SameSite=Strict`, `use_strict_mode`, regeneração no login, timeout de inatividade, `session_version` (troca de senha, bloqueio ou mudança de perfil derruba todas as sessões) |
+| CSRF | Token por sessão em todas as requisições mutáveis (`X-CSRF-Token`) + verificação de `Origin` |
+| Recuperação de senha | Token de 32 bytes, guardado como SHA-256, expira em 30 min, uso único, invalida tokens anteriores, resposta genérica (não revela se o e-mail existe), rate limit |
+| Segredos | Token/senha do Zabbix e senha SMTP com **AES-256-GCM** (nonce de 96 bits, tag de 128 bits); chave por finalidade derivada da `APP_KEY` via HKDF-SHA256 |
+| Proxy Zabbix | O navegador nunca fala com o Zabbix nem vê tokens. Lista branca de métodos somente leitura; o viewer só consulta o que os painéis salvos declaram |
+| Código dos painéis | Executa em `<iframe sandbox="allow-scripts">` (origem opaca) com CSP `connect-src 'none'`: o JS do painel não lê cookies, não chama a API e não exfiltra dados. CSS 100% isolado por painel |
+| HTTP | CSP estrita (`script-src 'self'`), HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, TLS 1.2+ |
+| Apache | Só `public/` é servido; `.env`, `migrations/`, `src/`, `vendor/`, `config/`, dotfiles e `*.sql/*.sh/*.md` dão 403/404 |
+| Auditoria | `audit_logs` (login, falhas, CRUD, testes SMTP/Zabbix, import/export) |
+
+## 4. RBAC multi-tenant
+
+| Perfil | Pode |
+|---|---|
+| **Super Admin** | Tudo: clientes, usuários, SMTP, integrações Zabbix de todos os clientes, `/setup` |
+| **Client Admin** | Dashboards/painéis e usuários *NOC Viewer* apenas dos seus clientes |
+| **NOC Viewer** | Visualizar dashboards dos seus clientes, modo TV/Kiosk, playlist |
+
+## 5. Motor de dashboards
+
+- Grid drag-and-drop/redimensionável (GridStack), seletor de tempo (`15m…30d`), auto-refresh (`5s…5m/off`), estado na URL.
+- **1 requisição por ciclo** (`POST /api/dashboards/{id}/data`) para o dashboard inteiro, com **cache em PostgreSQL** (`zabbix_cache`, TTL por conexão) e janelas de tempo alinhadas ao TTL, de modo que várias TVs compartilham as mesmas respostas. Acima de 24 h usa `trend.get`; séries são reduzidas a ≤ 360 pontos.
+- **Modo NOC/TV (F11 ou botão ⛶ TV):** esconde menus, tela cheia, cursor oculto. **Playlist:** selecione dashboards na lista → `?kiosk=1&playlist=uid1,uid2&interval=60`.
+- **Importar/Exportar JSON:** grid, métricas (conexões mapeadas pelo nome) e código.
+
+### Editor "HTML Graphics" (3 abas + preview ao vivo)
+1. **Métricas Zabbix:** cascata Conexão → Host Group → Host → Item(ns)/Trigger(s), com **alias** por métrica. Tipos: *Item(ns)*, *Triggers* (problemas por severidade) e *Hosts* (disponibilidade).
+2. **Código:** CodeMirror 6 (HTML/CSS/JS), preview em tempo real (Ctrl+Enter).
+3. **SDK `og`:** documentação embutida.
+
+```js
+og.data.cpu_load        // { value, prev, units, clock, name, host, key, history: [[ms, v], ...] }
+og.onUpdate((data) => { /* a cada refresh, sem recarregar o painel */ });
+og.echarts              // instância ECharts no #chart / [data-og-chart] / container
+og.chart(el)            // instâncias adicionais
+og.formatBytes(v)  og.formatBits(v)  og.formatUptime(s)  og.formatValue(v, units)
+og.getSeverityColor(p)  og.getSeverityName(p)  og.sparkline(hist, w, h)  og.timeAgo(unix)
+```
+
+**Templates de 1 clique** (`public/assets/js/dashboard/templates.js`): KPI Card Glassmorphism com sparkline SVG · Gauge circular animado (CPU/Mem/Disco) · Monitor de tráfego (bps/Mbps/Gbps, ECharts) · Matriz de disponibilidade de hosts · Triggers/incidentes por severidade. Todos mostram dados de demonstração até as métricas serem vinculadas.
+
+## 6. API REST (resumo)
+
+| Método | Rota | Perfil |
+|---|---|---|
+| POST | `/api/auth/login` · `/logout` · `/forgot` · `/reset` | público |
+| GET/POST/PUT/DELETE | `/api/tenants[/{id}]` | Super Admin (GET: todos) |
+| GET/POST/PUT/DELETE | `/api/users[/{id}]`, POST `/api/users/{id}/unlock` | Super/Client Admin |
+| GET/PUT, POST | `/api/smtp`, `/api/smtp/test` | Super Admin |
+| GET/POST/PUT/DELETE | `/api/zabbix/connections[/{id}]`, POST `/test` | Super Admin (GET: nomes para editores) |
+| POST | `/api/zabbix/query` (metadados), `/api/zabbix/preview` | Super/Client Admin |
+| GET/POST/PUT/DELETE | `/api/dashboards[/{id}]`, `/export`, `/import`, POST `/{id}/data` | conforme tenant |
+| POST/PUT/DELETE | `/api/dashboards/{id}/widgets`, `/api/widgets/{id}` | Super/Client Admin |
+| GET | `/api/audit` | Super/Client Admin |
+
+## 7. Desenvolvimento
+
+```bash
+composer install
+php -S 127.0.0.1:8081 tools/dev/mock-zabbix.php        # Zabbix falso (token: devtoken)
+PHP_CLI_SERVER_WORKERS=6 php -S 127.0.0.1:8080 -t public tools/dev/router.php
+# Regerar libs do frontend (ECharts/GridStack/CodeMirror):
+cd tools/frontend-build && npm ci && npm run build
+```
+
+## Licença
+
+A definir pelo mantenedor (nenhum arquivo LICENSE foi adicionado). As bibliotecas de terceiros mantêm suas licenças (Apache-2.0 / MIT) em `public/assets/vendor/*/LICENSE`.
