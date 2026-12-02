@@ -57,7 +57,9 @@ final class Auth
             return null;
         }
         $u = Database::get()->one(
-            'SELECT id, email, name, role, is_active, session_version FROM users WHERE id = :id',
+            // to_jsonb(): keeps working before migration 0004 (2FA columns) is applied.
+            "SELECT id, email, name, role, is_active, session_version, to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at
+               FROM users WHERE id = :id",
             ['id' => (int) $id]
         );
         // Session invalidated by password change / block / logout-all.
@@ -158,6 +160,8 @@ final class Auth
             'name' => $u['name'],
             'role' => $u['role'],
             'tenant_ids' => $u['tenant_ids'] ?? [],
+            'mfa_enabled' => !empty($u['totp_enabled_at']),
+            'mfa_required' => isset($u['role']) && TwoFactor::requiredFor((string) $u['role']),
         ];
     }
 }

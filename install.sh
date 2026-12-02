@@ -13,6 +13,18 @@
 #   ... | sudo bash -s -- --domain noc.example.com --behind-proxy --http-port 8012
 #       [--trusted-proxies "CIDR,CIDR"]   (padrão: faixas da Cloudflare + loopback)
 #
+# Cloudflare "Full (strict)" (recomendado): TLS também entre a Cloudflare e o servidor,
+# com o Origin Certificate gerado no painel da Cloudflare:
+#   ... | sudo bash -s -- --domain noc.example.com --behind-proxy \
+#         --cert /etc/ssl/opengraph/origin.pem --key /etc/ssl/opengraph/origin.key --restrict-origin
+#
+# Endurecimento do servidor (opcional, recomendado):
+#   --harden            = --auto-updates --fail2ban --backup
+#   --restrict-origin   aceita conexões só da Cloudflare/proxy (+ --allow-cidr "192.168.0.0/24")
+#
+# As opções ficam salvas em /etc/opengraph/install.conf: para atualizar basta
+#   curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash
+#
 # Installs Apache2 + PHP-FPM 8.4 + extensions, deploys the code to APP_DIR with
 # least-privilege permissions, configures the Apache virtual host with security
 # headers and prints the one-time setup token for the web wizard (/setup).
@@ -37,6 +49,31 @@ TMP_SRC=""
 BEHIND_PROXY=0
 HTTP_PORT=80
 TRUSTED_PROXIES=""
+CUSTOM_CERT=0
+RESTRICT_ORIGIN=0
+ALLOW_CIDRS=""
+AUTO_UPDATES=0
+FAIL2BAN=0
+BACKUP=0
+BACKUP_KEEP=14
+BACKUP_DIR="/var/backups/opengraph"
+STATE_DIR="/var/lib/opengraph"
+CONF_FILE="/etc/opengraph/install.conf"
+SAVED_KEYS="DOMAIN APP_DIR REPO SSL_CERT SSL_KEY CUSTOM_CERT BEHIND_PROXY HTTP_PORT TRUSTED_PROXIES RESTRICT_ORIGIN ALLOW_CIDRS AUTO_UPDATES FAIL2BAN BACKUP BACKUP_KEEP BACKUP_DIR"
+
+# Settings of the previous run (so that an update is just `curl … | sudo bash`).
+# Parsed, never sourced: only known keys with plain values are accepted.
+if [[ -r "$CONF_FILE" ]]; then
+  while IFS='=' read -r k v; do
+    [[ "$k" =~ ^[A-Z_]+$ && " $SAVED_KEYS " == *" $k "* ]] || continue
+    v="${v#\"}"; v="${v%\"}"
+    [[ "$v" =~ ^[A-Za-z0-9._/:,\ -]*$ ]] || continue
+    printf -v "$k" '%s' "$v"
+  done < "$CONF_FILE"
+  LOADED_CONF=1
+else
+  LOADED_CONF=0
+fi
 # Cloudflare published ranges (refreshed from cloudflare.com at install time when reachable).
 CF_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
@@ -50,7 +87,11 @@ usage() {
   cat <<'USAGE'
 Uso: install.sh [--domain FQDN] [--with-local-db] [--app-dir DIR] [--cert PEM --key PEM]
                 [--ref BRANCH|TAG] [--repo OWNER/NAME] [--force]
-                [--behind-proxy [--http-port N] [--trusted-proxies "CIDR,CIDR"]]
+                [--behind-proxy [--http-port N] [--trusted-proxies "CIDR,CIDR"]] [--no-behind-proxy]
+                [--restrict-origin [--allow-cidr "CIDR,CIDR"]] [--no-restrict-origin]
+                [--harden] [--auto-updates] [--fail2ban] [--backup [--backup-keep DIAS] [--backup-dir DIR]]
+                [--no-auto-updates] [--no-fail2ban] [--no-backup] [--self-signed]
+As opções ficam salvas em /etc/opengraph/install.conf e valem para as próximas execuções.
 One-liner: curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash -s -- --domain noc.example.com
 USAGE
   exit 0
@@ -61,11 +102,25 @@ while [[ $# -gt 0 ]]; do
     --domain) DOMAIN="$2"; shift 2 ;;
     --app-dir) APP_DIR="$2"; shift 2 ;;
     --with-local-db) WITH_LOCAL_DB=1; shift ;;
-    --cert) SSL_CERT="$2"; shift 2 ;;
-    --key) SSL_KEY="$2"; shift 2 ;;
+    --cert) SSL_CERT="$2"; CUSTOM_CERT=1; shift 2 ;;
+    --key) SSL_KEY="$2"; CUSTOM_CERT=1; shift 2 ;;
+    --self-signed) SSL_CERT="/etc/ssl/certs/ssl-cert-snakeoil.pem"; SSL_KEY="/etc/ssl/private/ssl-cert-snakeoil.key"; CUSTOM_CERT=0; shift ;;
     --force) FORCE=1; shift ;;
     --ref) REF="$2"; shift 2 ;;
     --behind-proxy) BEHIND_PROXY=1; shift ;;
+    --no-behind-proxy) BEHIND_PROXY=0; shift ;;
+    --restrict-origin) RESTRICT_ORIGIN=1; shift ;;
+    --no-restrict-origin) RESTRICT_ORIGIN=0; shift ;;
+    --allow-cidr) ALLOW_CIDRS="$2"; shift 2 ;;
+    --auto-updates) AUTO_UPDATES=1; shift ;;
+    --no-auto-updates) AUTO_UPDATES=0; shift ;;
+    --fail2ban) FAIL2BAN=1; shift ;;
+    --no-fail2ban) FAIL2BAN=0; shift ;;
+    --backup) BACKUP=1; shift ;;
+    --no-backup) BACKUP=0; shift ;;
+    --backup-keep) BACKUP_KEEP="$2"; shift 2 ;;
+    --backup-dir) BACKUP_DIR="$2"; shift 2 ;;
+    --harden) AUTO_UPDATES=1; FAIL2BAN=1; BACKUP=1; shift ;;
     --http-port) HTTP_PORT="$2"; shift 2 ;;
     --trusted-proxies) TRUSTED_PROXIES="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
@@ -79,6 +134,12 @@ done
 [[ "$APP_DIR" == /* ]] || die "--app-dir deve ser absoluto."
 [[ "$HTTP_PORT" =~ ^[0-9]+$ && "$HTTP_PORT" -ge 1 && "$HTTP_PORT" -le 65535 ]] || die "--http-port inválida: $HTTP_PORT"
 [[ -z "$TRUSTED_PROXIES" || "$TRUSTED_PROXIES" =~ ^[0-9A-Fa-f:./,\ ]+$ ]] || die "--trusted-proxies inválido."
+[[ -z "$ALLOW_CIDRS" || "$ALLOW_CIDRS" =~ ^[0-9A-Fa-f:./,\ ]+$ ]] || die "--allow-cidr inválido."
+[[ "$BACKUP_KEEP" =~ ^[0-9]+$ && "$BACKUP_KEEP" -ge 1 && "$BACKUP_KEEP" -le 365 ]] || die "--backup-keep inválido (1-365)."
+[[ "$BACKUP_DIR" == /* && "$BACKUP_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--backup-dir deve ser um caminho absoluto simples."
+[[ "$APP_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--app-dir contém caracteres inválidos."
+[[ $CUSTOM_CERT -eq 0 || ( -f "$SSL_CERT" && -f "$SSL_KEY" ) ]] || die "Certificado/chave não encontrados: $SSL_CERT / $SSL_KEY"
+[[ $LOADED_CONF -eq 1 ]] && c_ok "Opções da instalação anterior carregadas de $CONF_FILE."
 
 # ----------------------------------------------------------------------------- OS
 . /etc/os-release
@@ -110,13 +171,20 @@ if [[ -z "$SRC_DIR" || ! -f "$SRC_DIR/public/index.php" ]]; then
   # Executado via `curl | bash`: baixa o código-fonte do GitHub (HTTPS, sem git).
   TMP_SRC="$(mktemp -d /tmp/opengraph-src.XXXXXX)"
   trap 'rm -rf "$TMP_SRC"' EXIT
-  URL="https://codeload.github.com/${REPO}/tar.gz/${REF}"
+  # Pin the exact commit, so the admin panel can tell which version is installed.
+  SHA="$(curl -fsS --proto '=https' --tlsv1.2 --max-time 10 -H 'Accept: application/vnd.github.sha' \
+          "https://api.github.com/repos/${REPO}/commits/${REF}" 2>/dev/null || true)"
+  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || SHA=""
+  URL="https://codeload.github.com/${REPO}/tar.gz/${SHA:-$REF}"
   c_info "Baixando ${REPO}@${REF} de ${URL}…"
   curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "$URL" | tar -xz -C "$TMP_SRC" --strip-components=1 \
     || die "Falha ao baixar ${URL}. Verifique --ref/--repo e o acesso HTTPS ao GitHub."
   [[ -f "$TMP_SRC/public/index.php" ]] || die "Pacote baixado não parece ser o OpenGraph."
   SRC_DIR="$TMP_SRC"
-  c_ok "Código-fonte baixado."
+  c_ok "Código-fonte baixado${SHA:+ (commit ${SHA:0:7})}."
+else
+  SHA="$(git -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || true)"
+  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || SHA=""
 fi
 c_info "Implantando código em ${APP_DIR}…"
 mkdir -p "$APP_DIR"
@@ -156,6 +224,13 @@ max_execution_time = 60
 upload_max_filesize = 8M
 post_max_size = 10M
 allow_url_fopen = Off
+allow_url_include = Off
+cgi.fix_pathinfo = 0
+; The web app never runs shell commands: if an attacker finds a bug, they cannot either.
+disable_functions = exec,shell_exec,system,passthru,proc_open,popen,pcntl_exec,proc_nice,dl,show_source,highlight_file,phpinfo,posix_kill,posix_setuid,posix_setgid
+; PHP may only touch the application, its state files and temp dirs.
+open_basedir = __APP_DIR__/:__STATE_DIR__/:/tmp/:/var/tmp/:/usr/share/zoneinfo/:/dev/urandom
+session.use_only_cookies = 1
 session.use_strict_mode = 1
 session.cookie_httponly = 1
 session.cookie_samesite = Strict
@@ -164,6 +239,7 @@ opcache.memory_consumption = 128
 opcache.validate_timestamps = 1
 opcache.revalidate_freq = 10
 INI
+sed -i -e "s#__APP_DIR__#${APP_DIR}#g" -e "s#__STATE_DIR__#${STATE_DIR}#g" "/etc/php/${PHPV}/fpm/conf.d/90-opengraph.ini"
 systemctl enable --now "php${PHPV}-fpm" >/dev/null
 systemctl restart "php${PHPV}-fpm"
 c_ok "PHP-FPM configurado."
@@ -171,16 +247,35 @@ c_ok "PHP-FPM configurado."
 # ----------------------------------------------------------------------------- Apache
 c_info "Configurando Apache2…"
 a2dismod -q "php${PHPV}" mpm_prefork >/dev/null 2>&1 || true
-a2enmod -q mpm_event rewrite headers ssl proxy proxy_fcgi setenvif >/dev/null
+a2enmod -q mpm_event rewrite headers ssl proxy proxy_fcgi setenvif reqtimeout >/dev/null
+# /server-status would be public through a local tunnel (cloudflared) or proxy on the same host.
+a2dismod -q -f status >/dev/null 2>&1 || true
 a2disconf -q "php${PHPV}-fpm" >/dev/null 2>&1 || true
+USER_TRUSTED_PROXIES="$TRUSTED_PROXIES"
+EFFECTIVE_PROXIES=""
 if [[ $BEHIND_PROXY -eq 1 ]]; then
-  # TLS terminated by Cloudflare/proxy: plain HTTP vhost, no redirect, trusted proxy list.
   if [[ -z "$TRUSTED_PROXIES" ]]; then
     LIVE="$( { curl -fsS --max-time 8 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 8 https://www.cloudflare.com/ips-v6; } 2>/dev/null | tr -s ' \n' ' ' || true)"
     if [[ "$LIVE" =~ ^[0-9A-Fa-f:./\ ]+$ && ${#LIVE} -gt 50 ]]; then CF_RANGES="$LIVE"; fi
-    TRUSTED_PROXIES="127.0.0.1/32 ::1/128 ${CF_RANGES}"
+    EFFECTIVE_PROXIES="127.0.0.1/32 ::1/128 ${CF_RANGES}"
+  else
+    EFFECTIVE_PROXIES="$TRUSTED_PROXIES"
   fi
-  TRUSTED_PROXIES="$(echo "$TRUSTED_PROXIES" | tr ',' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')"
+  EFFECTIVE_PROXIES="$(echo "$EFFECTIVE_PROXIES" | tr ',' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')"
+fi
+# Origin restriction: only the proxy (and optional LAN ranges) may reach Apache directly.
+ORIGIN_BLOCK=""
+if [[ $RESTRICT_ORIGIN -eq 1 ]]; then
+  ALLOWED="$(echo "${EFFECTIVE_PROXIES:-127.0.0.1/32 ::1/128} ${ALLOW_CIDRS}" | tr ',' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')"
+  ORIGIN_BLOCK="SetEnv OG_ORIGIN_RESTRICTED 1
+    <Location \"/\">
+        AuthMerging And
+        Require ip ${ALLOWED}
+    </Location>"
+fi
+if [[ $BEHIND_PROXY -eq 1 && $CUSTOM_CERT -eq 0 ]]; then
+  # TLS terminated by Cloudflare/proxy ("Flexible"): plain HTTP vhost, no redirect, trusted proxy list.
+  TRUSTED_PROXIES="$EFFECTIVE_PROXIES"
   sed -e "s#__SERVER_NAME__#${DOMAIN}#g" \
       -e "s#__APP_DIR__#${APP_DIR}#g" \
       -e "s#__PHP_SOCK__#${PHP_SOCK}#g" \
@@ -192,14 +287,19 @@ if [[ $BEHIND_PROXY -eq 1 ]]; then
     sed -i "/^Listen ${HTTP_PORT}$/d" /etc/apache2/sites-available/opengraph.conf
   fi
 else
+  # Direct HTTPS, or behind Cloudflare "Full (strict)" with an Origin Certificate (--cert/--key).
   [[ -f "$SSL_CERT" && -f "$SSL_KEY" ]] || { make-ssl-cert generate-default-snakeoil --force-overwrite; }
   sed -e "s#__SERVER_NAME__#${DOMAIN}#g" \
       -e "s#__APP_DIR__#${APP_DIR}#g" \
       -e "s#__PHP_SOCK__#${PHP_SOCK}#g" \
       -e "s#__SSL_CERT__#${SSL_CERT}#g" \
       -e "s#__SSL_KEY__#${SSL_KEY}#g" \
+      -e "s#__TRUSTED_PROXIES__#${EFFECTIVE_PROXIES}#g" \
       "$APP_DIR/deploy/apache/opengraph.conf" > /etc/apache2/sites-available/opengraph.conf
 fi
+VHOST="$(< /etc/apache2/sites-available/opengraph.conf)"
+printf '%s\n' "${VHOST//\#__ORIGIN_ACCESS__/$ORIGIN_BLOCK}" > /etc/apache2/sites-available/opengraph.conf
+TRUSTED_PROXIES="$USER_TRUSTED_PROXIES"   # persist only what the user typed
 cat > /etc/apache2/conf-available/opengraph-security.conf <<'CONF'
 ServerTokens Prod
 ServerSignature Off
@@ -211,12 +311,16 @@ a2ensite -q opengraph >/dev/null
 apache2ctl configtest
 systemctl enable --now apache2 >/dev/null
 systemctl reload apache2
-if [[ $BEHIND_PROXY -eq 1 ]]; then
+if [[ $BEHIND_PROXY -eq 1 && $CUSTOM_CERT -eq 0 ]]; then
   c_ok "Virtual host HTTP na porta ${HTTP_PORT} (atrás de proxy; HTTPS vem de X-Forwarded-Proto/CF-Visitor)."
-  c_info "Proxies confiáveis: $(echo "$TRUSTED_PROXIES" | wc -w) faixas (Cloudflare + loopback por padrão)."
+  c_info "Proxies confiáveis: $(echo "$EFFECTIVE_PROXIES" | wc -w) faixas (Cloudflare + loopback por padrão)."
+  c_warn "Cloudflare em modo Flexible: o trecho Cloudflare → servidor vai em HTTP. Prefira Full (strict) com --cert/--key (Origin Certificate)."
+elif [[ $BEHIND_PROXY -eq 1 ]]; then
+  c_ok "Virtual host HTTPS (443) atrás de proxy com certificado de origem: use Cloudflare SSL \"Full (strict)\"."
 else
   c_ok "Virtual host https://${DOMAIN} ativo."
 fi
+[[ $RESTRICT_ORIGIN -eq 1 ]] && c_ok "Acesso direto à origem restrito ao proxy${ALLOW_CIDRS:+ + ${ALLOW_CIDRS}}."
 [[ $BEHIND_PROXY -eq 0 && "$SSL_CERT" == *snakeoil* ]] && c_warn "Usando certificado autoassinado (snakeoil). Substitua com --cert/--key ou certbot --apache."
 
 # ----------------------------------------------------------------------------- optional local DB
@@ -241,6 +345,111 @@ SQL
   c_ok "$DB_SUMMARY"
 fi
 
+# ----------------------------------------------------------------------------- state dir, timers
+install -d -m 0755 -o root -g root "$STATE_DIR"
+install_unit() { # $1 = unit file name
+  sed -e "s#__APP_DIR__#${APP_DIR}#g" -e "s#__BACKUP_DIR__#${BACKUP_DIR}#g" -e "s#__BACKUP_KEEP__#${BACKUP_KEEP}#g" \
+      "$APP_DIR/deploy/systemd/$1" > "/etc/systemd/system/$1"
+}
+install_unit opengraph-host-status.service
+install_unit opengraph-host-status.timer
+if [[ $BACKUP -eq 1 ]]; then
+  install_unit opengraph-backup.service
+  install_unit opengraph-backup.timer
+fi
+systemctl daemon-reload
+systemctl enable --now opengraph-host-status.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-host-status.timer."
+
+# ----------------------------------------------------------------------------- automatic security updates
+if [[ $AUTO_UPDATES -eq 1 ]]; then
+  c_info "Ativando atualizações automáticas de segurança (unattended-upgrades)…"
+  apt-get install -y -q unattended-upgrades apt-listchanges >/dev/null
+  cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+APT
+  cat > /etc/apt/apt.conf.d/52opengraph-unattended <<'APT'
+// OpenGraph: only Debian security updates (default origins), never reboot on its own.
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+APT
+  systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+  c_ok "Atualizações automáticas de segurança ativas (sem reboot automático)."
+elif [[ -f /etc/apt/apt.conf.d/52opengraph-unattended ]]; then
+  sed -i 's/APT::Periodic::Unattended-Upgrade "1"/APT::Periodic::Unattended-Upgrade "0"/' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null || true
+  rm -f /etc/apt/apt.conf.d/52opengraph-unattended
+  c_warn "Atualizações automáticas desativadas (--no-auto-updates)."
+fi
+
+# ----------------------------------------------------------------------------- fail2ban
+if [[ $FAIL2BAN -eq 1 ]]; then
+  c_info "Configurando fail2ban…"
+  apt-get install -y -q fail2ban python3-systemd nftables >/dev/null
+  install -m 0644 "$APP_DIR/deploy/fail2ban/opengraph.filter.conf" /etc/fail2ban/filter.d/opengraph.conf
+  {
+    echo "# Installed by OpenGraph install.sh --fail2ban"
+    echo "[DEFAULT]"
+    echo "backend = systemd"
+    echo "banaction = nftables-multiport"
+    echo "banaction_allports = nftables-allports"
+    echo "bantime = 1h"
+    echo "bantime.increment = true"
+    echo "findtime = 10m"
+    echo
+    if dpkg-query -W -f='${db:Status-Abbrev}' openssh-server 2>/dev/null | grep -q '^ii'; then
+      echo "[sshd]"
+      echo "enabled = true"
+      echo "maxretry = 5"
+      echo
+    fi
+    if [[ $BEHIND_PROXY -eq 0 ]]; then
+      # Behind Cloudflare the TCP peer is always a Cloudflare edge: banning the real
+      # client IP locally has no effect (the app's own limiter and Cloudflare WAF apply).
+      echo "[opengraph]"
+      echo "enabled = true"
+      echo "filter = opengraph"
+      echo "port = http,https"
+      echo "maxretry = 10"
+    fi
+  } > /etc/fail2ban/jail.d/opengraph.local
+  if fail2ban-client -t >/dev/null 2>&1; then
+    systemctl enable fail2ban >/dev/null 2>&1 || true
+    systemctl restart fail2ban
+    c_ok "fail2ban ativo$( [[ $BEHIND_PROXY -eq 0 ]] && echo ' (SSH + login do OpenGraph)' || echo ' (SSH; login do OpenGraph protegido pelo limitador da aplicação)')."
+  else
+    rm -f /etc/fail2ban/jail.d/opengraph.local
+    c_warn "Configuração do fail2ban inválida; jail do OpenGraph não instalado. Veja: fail2ban-client -t"
+  fi
+elif [[ -f /etc/fail2ban/jail.d/opengraph.local ]]; then
+  rm -f /etc/fail2ban/jail.d/opengraph.local
+  systemctl restart fail2ban >/dev/null 2>&1 || true
+  c_warn "Jails do OpenGraph removidos do fail2ban (--no-fail2ban)."
+fi
+
+# ----------------------------------------------------------------------------- backup
+if [[ $BACKUP -eq 1 ]]; then
+  install -d -m 0700 -o root -g root "$BACKUP_DIR"
+  systemctl enable --now opengraph-backup.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-backup.timer."
+  if [[ -f "$APP_DIR/config/.env" ]]; then
+    c_info "Backup do banco antes de atualizar…"
+    if php "$APP_DIR/bin/backup.php" --dir "$BACKUP_DIR" --keep "$BACKUP_KEEP"; then
+      c_ok "Backup em ${BACKUP_DIR} (diário às 02:30, retenção de ${BACKUP_KEEP} dias)."
+    else
+      c_warn "Backup falhou (veja a mensagem acima). A atualização continua."
+    fi
+  else
+    c_ok "Backup diário agendado (começa depois do /setup)."
+  fi
+elif [[ -f /etc/systemd/system/opengraph-backup.timer ]]; then
+  systemctl disable --now opengraph-backup.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/opengraph-backup.timer /etc/systemd/system/opengraph-backup.service
+  systemctl daemon-reload
+  printf '{"enabled": false}\n' > "$STATE_DIR/backup-status.json"
+  c_warn "Backup automático desativado (--no-backup). Os arquivos em ${BACKUP_DIR} foram mantidos."
+fi
+
 # ----------------------------------------------------------------------------- migrations (upgrade)
 # Reinstalação/atualização de um OpenGraph já configurado: aplica migrations pendentes.
 if [[ -f "$APP_DIR/config/.env" ]]; then
@@ -262,6 +471,32 @@ if [[ ! -f "$APP_DIR/config/.env" ]]; then
   chmod 0640 "$APP_DIR/config/setup.token"
 fi
 
+# ----------------------------------------------------------------------------- release + saved settings
+OG_VER="$(sed -n "s/^define('OG_VERSION', '\([^']*\)');/\1/p" "$APP_DIR/src/bootstrap.php" | head -1)"
+cat > "$STATE_DIR/release.json" <<JSON
+{
+  "version": "${OG_VER:-?}",
+  "repo": "${REPO}",
+  "ref": "${REF}",
+  "commit": "${SHA}",
+  "installed_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "behind_proxy": ${BEHIND_PROXY},
+  "origin_tls": $([[ $BEHIND_PROXY -eq 0 || $CUSTOM_CERT -eq 1 ]] && echo true || echo false),
+  "restrict_origin": ${RESTRICT_ORIGIN},
+  "auto_updates": ${AUTO_UPDATES},
+  "fail2ban": ${FAIL2BAN},
+  "backup": ${BACKUP}
+}
+JSON
+chmod 0644 "$STATE_DIR/release.json"
+install -d -m 0700 "$(dirname "$CONF_FILE")"
+{
+  echo "# OpenGraph install.sh — opções da última execução (lidas automaticamente na próxima)."
+  for k in $SAVED_KEYS; do printf '%s="%s"\n' "$k" "${!k}"; done
+} > "$CONF_FILE"
+chmod 0600 "$CONF_FILE"
+php "$APP_DIR/bin/host-status.php" --no-apt-update >/dev/null 2>&1 || c_warn "Coleta inicial do status do servidor falhou (php ${APP_DIR}/bin/host-status.php)."
+
 echo
 echo "============================================================================="
 c_ok "OpenGraph instalado em ${APP_DIR}"
@@ -269,4 +504,7 @@ echo "   Acesse:            https://${DOMAIN}/setup"
 [[ -n "$TOKEN" ]] && echo "   Token de instalação: ${TOKEN}   (também em ${APP_DIR}/config/setup.token)"
 [[ -n "$DB_SUMMARY" ]] && echo "   ${DB_SUMMARY}"
 echo "   IP deste servidor (para o pg_hba remoto): $(hostname -I 2>/dev/null | awk '{print $1}')/32"
+echo "   Segurança: Administração → Segurança e Atualizações (checklist completo)."
+[[ $AUTO_UPDATES -eq 0 || $FAIL2BAN -eq 0 || $BACKUP -eq 0 ]] && echo "   Recomendado: rode de novo com --harden (atualizações automáticas, fail2ban e backup diário)."
+echo "   Próximas atualizações: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sudo bash"
 echo "============================================================================="

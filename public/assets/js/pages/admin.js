@@ -3,6 +3,7 @@ import { get, post, put, del } from '../lib/api.js';
 import { $, $$, esc, html, raw, modal, toast, confirmDialog, formData, withLoading, fmtDate, generatePassword, bindPasswordMeter } from '../lib/ui.js';
 import { initShell } from '../lib/shell.js';
 import { renderBranding } from './admin-branding.js';
+import { renderSecurity } from './admin-security.js';
 
 initShell();
 
@@ -72,15 +73,17 @@ async function renderUsers() {
     <div class="tab-toolbar"><input type="search" class="sm" id="u-filter" placeholder="Filtrar por nome/e-mail…" style="max-width:280px">
       <button class="btn primary" id="new-user">+ Novo usuário</button></div>
     <div class="card"><table class="table" id="u-table">
-      <thead><tr><th>Usuário</th><th>Perfil</th><th>Clientes</th><th>Último login</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Usuário</th><th>Perfil</th><th>Clientes</th><th>Último login</th><th>2FA</th><th>Status</th><th></th></tr></thead>
       <tbody>${raw(users.map((u) => html`<tr data-q="${(u.name + ' ' + u.email).toLowerCase()}">
         <td><b>${u.name}</b><br><small class="muted">${u.email}</small></td>
         <td><span class="badge role-${u.role}">${ROLES[u.role]}</span></td>
         <td>${u.role === 'super_admin' ? raw('<span class="muted">todos</span>') : u.tenant_ids.map(tenantName).join(', ')}</td>
         <td>${fmtDate(u.last_login_at)}<br><small class="muted mono">${u.last_login_ip || ''}</small></td>
+        <td>${raw(u.mfa_enabled ? '<span class="pill ok">ativo</span>' : (u.role !== 'noc_viewer' ? '<span class="pill warn">sem 2FA</span>' : '<span class="muted small">—</span>'))}</td>
         <td>${raw(!u.is_active ? '<span class="pill err">bloqueado</span>' : u.locked ? '<span class="pill warn">travado (brute-force)</span>' : '<span class="pill ok">ativo</span>')}</td>
         <td class="actions-cell">${raw(u.editable ? html`
           ${raw(u.locked ? `<button class="btn ghost sm" data-unlock="${u.id}">Destravar</button>` : '')}
+          ${raw(u.mfa_enabled && Number(u.id) !== Number(me.id) ? `<button class="btn ghost sm" data-reset2fa="${u.id}" title="Remove o 2FA (celular perdido). O usuário configura de novo no próximo login.">Resetar 2FA</button>` : '')}
           <button class="btn ghost sm" data-edit="${u.id}">Editar</button>
           ${raw(Number(u.id) !== Number(me.id) ? `<button class="btn danger sm" data-del="${u.id}">Excluir</button>` : '')}` : '')}</td>
       </tr>`).join(''))}</tbody></table></div>`;
@@ -91,6 +94,13 @@ async function renderUsers() {
   $('#new-user').onclick = () => userForm();
   $$('[data-edit]', body).forEach((b) => { b.onclick = () => userForm(users.find((u) => String(u.id) === b.dataset.edit)); });
   $$('[data-unlock]', body).forEach((b) => { b.onclick = async () => { try { await post(`/api/users/${b.dataset.unlock}/unlock`); toast('Conta destravada.', 'ok'); renderUsers(); } catch (e) { toast(e.message, 'err'); } }; });
+  $$('[data-reset2fa]', body).forEach((b) => {
+    b.onclick = async () => {
+      const u = users.find((x) => String(x.id) === b.dataset.reset2fa);
+      if (!(await confirmDialog(`Remover a verificação em duas etapas de ${u.email}? As sessões abertas desse usuário serão encerradas e ele precisará configurar o 2FA de novo.`, { okText: 'Resetar 2FA' }))) return;
+      try { await post(`/api/users/${u.id}/reset-2fa`); toast('2FA removido. O usuário fará a configuração no próximo login.', 'ok'); renderUsers(); } catch (e) { toast(e.message, 'err'); }
+    };
+  });
   $$('[data-del]', body).forEach((b) => {
     b.onclick = async () => {
       const u = users.find((x) => String(x.id) === b.dataset.del);
@@ -274,7 +284,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, smtp: renderSmtp, branding: () => renderBranding(body), audit: renderAudit };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, smtp: renderSmtp, branding: () => renderBranding(body), security: () => renderSecurity(body), audit: renderAudit };
 
 async function open(tab) {
   $$('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));

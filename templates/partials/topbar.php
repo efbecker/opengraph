@@ -24,6 +24,7 @@ $active = $active ?? '';
       <span class="badge role-<?= e($user['role']) ?>"><?= e($roles[$user['role']] ?? $user['role']) ?></span>
     </button>
     <div class="dropdown" id="user-dropdown" hidden>
+      <a class="dropdown-item" href="/account/security">Segurança da conta (2FA)</a>
       <button class="dropdown-item" id="btn-change-password">Alterar senha</button>
       <button class="dropdown-item danger" id="btn-logout">Sair</button>
     </div>

@@ -18,6 +18,9 @@ final class ProxyTrust
 {
     public static function apply(): void
     {
+        // Whether the TCP connection to this server itself is TLS (before any proxy header is
+        // honoured). Used by the security panel to spot Cloudflare "Flexible" (CF -> origin in HTTP).
+        $_SERVER['OG_ORIGIN_TLS'] = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? '1' : '0';
         $list = (string) ($_SERVER['OG_TRUSTED_PROXIES'] ?? getenv('OG_TRUSTED_PROXIES') ?: Env::get('TRUSTED_PROXIES', ''));
         $cidrs = array_values(array_filter(array_map('trim', preg_split('/[\s,]+/', $list) ?: [])));
         $peer = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
