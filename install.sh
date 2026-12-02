@@ -191,7 +191,7 @@ mkdir -p "$APP_DIR"
 if [[ "$(realpath "$SRC_DIR")" != "$(realpath "$APP_DIR")" ]]; then
   rsync -a --delete \
     --exclude '.git' --exclude 'config/.env' --exclude 'config/setup.token' \
-    --exclude 'storage/sessions/*' --exclude 'storage/logs/*' \
+    --exclude 'storage/sessions/*' --exclude 'storage/logs/*' --exclude 'storage/backups' --exclude 'storage/cache' \
     --exclude 'tools/frontend-build/node_modules' \
     "$SRC_DIR"/ "$APP_DIR"/
 fi
@@ -221,8 +221,9 @@ display_errors = Off
 log_errors = On
 memory_limit = 256M
 max_execution_time = 60
-upload_max_filesize = 8M
-post_max_size = 10M
+; Large limits only matter for /api/backups/upload (Apache caps every other URL at 10 MB).
+upload_max_filesize = 256M
+post_max_size = 260M
 allow_url_fopen = Off
 allow_url_include = Off
 cgi.fix_pathinfo = 0
@@ -356,12 +357,17 @@ install_unit() { # $1 = unit file name
 }
 install_unit opengraph-host-status.service
 install_unit opengraph-host-status.timer
+install_unit opengraph-app-backup.service
+install_unit opengraph-app-backup.timer
+install -d -m 0700 -o www-data -g www-data "$APP_DIR/storage/backups"
 if [[ $BACKUP -eq 1 ]]; then
   install_unit opengraph-backup.service
   install_unit opengraph-backup.timer
 fi
 systemctl daemon-reload
 systemctl enable --now opengraph-host-status.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-host-status.timer."
+# Application backups (Admin → Backup): the timer checks the schedule every 5 min.
+systemctl enable --now opengraph-app-backup.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-app-backup.timer."
 
 # ----------------------------------------------------------------------------- automatic security updates
 if [[ $AUTO_UPDATES -eq 1 ]]; then

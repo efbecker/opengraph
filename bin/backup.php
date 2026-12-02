@@ -45,9 +45,23 @@ function save_status(string $file, array $s): void
     rename($tmp, $file);
 }
 
+/** Appends one entry to backup-history.json (last 60 runs), shown in Admin → Backup. */
+function add_history(string $statusFile, array $entry): void
+{
+    $hf = dirname($statusFile) . '/backup-history.json';
+    $h = is_file($hf) ? (json_decode((string) file_get_contents($hf), true) ?: []) : [];
+    $h[] = $entry;
+    $h = array_slice($h, -60);
+    $tmp = tempnam(dirname($hf), '.backup-history.');
+    file_put_contents($tmp, json_encode($h, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    chmod($tmp, 0644);
+    rename($tmp, $hf);
+}
+
 function fail(string $file, array $s, string $msg): never
 {
     $s['last_error'] = $msg;
+    add_history($file, ['at' => gmdate('c'), 'status' => 'failed', 'message' => $msg]);
     save_status($file, $s);
     fwrite(STDERR, "backup: ERRO: $msg\n");
     exit(1);
@@ -94,6 +108,20 @@ if ($code !== 0 || !is_file("$dump.part") || filesize("$dump.part") === 0) {
     fail($statusFile, $status, 'pg_dump falhou (código ' . $code . '): ' . mb_substr($err, 0, 500));
 }
 rename("$dump.part", $dump);
+
+// Verification: the archive must be readable by pg_restore and list every table's data.
+$verify = ['status' => 'failed', 'message' => ''];
+$p = proc_open(['pg_restore', '--list', $dump], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['PATH' => '/usr/bin:/bin', 'LC_ALL' => 'C']);
+if (is_resource($p)) {
+    $toc = (string) stream_get_contents($pipes[1]);
+    $verr = trim((string) stream_get_contents($pipes[2]));
+    $vcode = proc_close($p);
+    $data = preg_match_all('/^\d+; \d+ \d+ TABLE DATA /m', $toc);
+    $tables = preg_match_all('/^\d+; \d+ \d+ TABLE (?!DATA)/m', $toc);
+    $verify = $vcode === 0 && $tables > 0
+        ? ['status' => 'ok', 'message' => "pg_restore leu o arquivo: $tables tabelas, $data com dados."]
+        : ['status' => 'failed', 'message' => 'pg_restore não conseguiu ler o arquivo: ' . mb_substr($verr, 0, 300)];
+}
 copy($envFile, "$dir/env-$stamp.env");
 chmod("$dir/env-$stamp.env", 0600);
 
@@ -110,5 +138,9 @@ $status['last_file'] = basename($dump);
 $status['last_size'] = filesize($dump);
 $status['last_error'] = null;
 $status['count'] = count(glob("$dir/opengraph-*.dump") ?: []);
+$status['verify_status'] = $verify['status'];
+$status['verify_message'] = $verify['message'];
+add_history($statusFile, ['at' => gmdate('c'), 'status' => 'ok', 'file' => basename($dump), 'size' => filesize($dump),
+    'sha256' => hash_file('sha256', $dump), 'verify_status' => $verify['status'], 'verify_message' => $verify['message'], 'dir' => $dir]);
 save_status($statusFile, $status);
 printf("backup: %s (%d bytes), %d arquivo(s) antigo(s) removido(s).\n", $dump, filesize($dump), $removed);

@@ -14,6 +14,7 @@ $super = $user['role'] === 'super_admin';
     <?php if ($super): ?><button role="tab" data-tab="zabbix">Integrações Zabbix</button>
     <button role="tab" data-tab="smtp">Servidor de E-mail</button>
     <button role="tab" data-tab="branding">Branding</button>
+    <button role="tab" data-tab="backup">Backup</button>
     <button role="tab" data-tab="security">Segurança e Atualizações</button><?php endif; ?>
     <button role="tab" data-tab="audit">Auditoria</button>
     <?php if ($super): ?><a class="tab-link" href="/setup">Manutenção /setup ↗</a><?php endif; ?>
