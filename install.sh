@@ -2,8 +2,12 @@
 # =============================================================================
 # OpenGraph installer for Debian 13 (Trixie) or newer
 #
+# One-liner (baixa o código do GitHub automaticamente):
+#   curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash -s -- --domain noc.example.com
+#
+# A partir de um clone local:
 #   sudo ./install.sh --domain noc.example.com [--with-local-db] [--app-dir /var/www/opengraph]
-#                     [--cert /path/fullchain.pem --key /path/privkey.pem] [--force]
+#                     [--cert /path/fullchain.pem --key /path/privkey.pem] [--ref main] [--force]
 #
 # Installs Apache2 + PHP-FPM 8.4 + extensions, deploys the code to APP_DIR with
 # least-privilege permissions, configures the Apache virtual host with security
@@ -17,7 +21,15 @@ WITH_LOCAL_DB=0
 FORCE=0
 SSL_CERT="/etc/ssl/certs/ssl-cert-snakeoil.pem"
 SSL_KEY="/etc/ssl/private/ssl-cert-snakeoil.key"
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="${OPENGRAPH_REPO:-efbecker/opengraph}"
+REF="${OPENGRAPH_REF:-main}"
+# When piped through `curl | bash` there is no script file: BASH_SOURCE is empty.
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+  SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+else
+  SRC_DIR=""
+fi
+TMP_SRC=""
 
 c_ok()   { printf '\033[1;32m✔\033[0m %s\n' "$*"; }
 c_info() { printf '\033[1;36m▶\033[0m %s\n' "$*"; }
@@ -25,7 +37,14 @@ c_warn() { printf '\033[1;33m⚠\033[0m %s\n' "$*"; }
 die()    { printf '\033[1;31m✖ %s\033[0m\n' "$*" >&2; exit 1; }
 trap 'die "Falha na linha $LINENO: $BASH_COMMAND"' ERR
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() {
+  cat <<'USAGE'
+Uso: install.sh [--domain FQDN] [--with-local-db] [--app-dir DIR] [--cert PEM --key PEM]
+                [--ref BRANCH|TAG] [--repo OWNER/NAME] [--force]
+One-liner: curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash -s -- --domain noc.example.com
+USAGE
+  exit 0
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -35,6 +54,8 @@ while [[ $# -gt 0 ]]; do
     --cert) SSL_CERT="$2"; shift 2 ;;
     --key) SSL_KEY="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
+    --ref) REF="$2"; shift 2 ;;
+    --repo) REPO="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) die "Opção desconhecida: $1" ;;
   esac
@@ -68,6 +89,20 @@ php -r 'exit(defined("PASSWORD_ARGON2ID") && function_exists("sodium_crypto_secr
 c_ok "PHP ${PHPV} (FPM em ${PHP_SOCK})"
 
 # ----------------------------------------------------------------------------- code
+[[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--ref inválido: $REF"
+[[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "--repo inválido: $REPO"
+if [[ -z "$SRC_DIR" || ! -f "$SRC_DIR/public/index.php" ]]; then
+  # Executado via `curl | bash`: baixa o código-fonte do GitHub (HTTPS, sem git).
+  TMP_SRC="$(mktemp -d /tmp/opengraph-src.XXXXXX)"
+  trap 'rm -rf "$TMP_SRC"' EXIT
+  URL="https://codeload.github.com/${REPO}/tar.gz/${REF}"
+  c_info "Baixando ${REPO}@${REF} de ${URL}…"
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 "$URL" | tar -xz -C "$TMP_SRC" --strip-components=1 \
+    || die "Falha ao baixar ${URL}. Verifique --ref/--repo e o acesso HTTPS ao GitHub."
+  [[ -f "$TMP_SRC/public/index.php" ]] || die "Pacote baixado não parece ser o OpenGraph."
+  SRC_DIR="$TMP_SRC"
+  c_ok "Código-fonte baixado."
+fi
 c_info "Implantando código em ${APP_DIR}…"
 mkdir -p "$APP_DIR"
 if [[ "$(realpath "$SRC_DIR")" != "$(realpath "$APP_DIR")" ]]; then

@@ -50,11 +50,34 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 
 ## 2. Instalação (Debian 13)
 
+### Deploy com um comando (curl)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh \
+  | sudo bash -s -- --domain noc.exemplo.com
+```
+
+O script baixa o código do GitHub por HTTPS (`codeload.github.com`, sem precisar de `git`), instala e configura tudo. Opções úteis, sempre depois de `bash -s --`:
+
+| Opção | Efeito |
+|---|---|
+| `--domain FQDN` | `ServerName` do vhost (padrão: `hostname -f`) |
+| `--with-local-db` | instala PostgreSQL local e cria banco/usuário (credenciais em `/root/opengraph-db-credentials.txt`) |
+| `--ref TAG\|BRANCH` | versão a instalar (padrão `main`; também `OPENGRAPH_REF=...`) |
+| `--repo OWNER/NOME` | fork alternativo (padrão `efbecker/opengraph`) |
+| `--cert PEM --key PEM` | certificado TLS próprio (padrão: snakeoil) |
+| `--app-dir DIR` | destino (padrão `/var/www/opengraph`) |
+
+Para **atualizar**, rode o mesmo comando de novo. O código é substituído, mas `config/.env` e as sessões são preservados. Depois aplique migrations novas em `/setup` (Super Admin) ou com `sudo -u www-data php /var/www/opengraph/bin/migrate.php`.
+
+> Prefere revisar antes de executar? `curl -fsSLO https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh && less install.sh && sudo bash install.sh --domain noc.exemplo.com`
+
+### A partir de um clone
+
 ```bash
 git clone https://github.com/efbecker/opengraph.git /opt/opengraph-src
 cd /opt/opengraph-src
-sudo ./install.sh --domain noc.exemplo.com            # + --with-local-db para PostgreSQL local
-#   --cert /etc/letsencrypt/live/.../fullchain.pem --key .../privkey.pem   (senão usa snakeoil)
+sudo ./install.sh --domain noc.exemplo.com            # mesmas opções acima
 ```
 
 O instalador:
