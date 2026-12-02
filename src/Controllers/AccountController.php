@@ -29,7 +29,13 @@ final class AccountController extends Controller
         if (!$u) {
             Response::redirect('/login?next=/account/security');
         }
-        Response::view('account', ['user' => $u, 'mustEnroll' => TwoFactor::mustEnroll($u)]);
+        $must = TwoFactor::mustEnroll($u);
+        if (!$must && isset($req->query['enroll'])) {
+            // Sent here by an old redirect, but the policy does not require 2FA for this user.
+            $next = AuthController::safeNext((string) ($req->query['next'] ?? ''));
+            Response::redirect(str_starts_with($next, '/account/security') ? '/dashboards' : $next);
+        }
+        Response::view('account', ['user' => $u, 'mustEnroll' => $must]);
     }
 
     public function status(Request $req): void

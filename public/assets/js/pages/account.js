@@ -89,15 +89,19 @@ function renderDisabled(s) {
     return;
   }
   body.innerHTML = html`
-    <h3>Verificação em duas etapas <span class="pill ${s.required ? 'warn' : ''}">${s.required ? 'obrigatória' : 'desativada'}</span></h3>
+    <h3>Verificação em duas etapas <span class="pill ${s.required ? 'warn' : ''}">${s.required ? 'obrigatória' : 'opcional · não configurada'}</span></h3>
     <p>Além da senha, o login pede um código de 6 dígitos gerado no celular (Google Authenticator, Microsoft Authenticator,
       Authy, 1Password, Bitwarden…). Mesmo que a senha vaze, ninguém entra sem o celular.</p>
-    <button class="btn primary" id="start">Configurar agora</button>
+    ${raw(s.required ? '' : '<p class="hint">A política de segurança <b>não exige</b> 2FA para o seu perfil. Ative só se quiser essa proteção extra: depois disso, todo login (inclusive em TVs) vai pedir o código do celular.</p>')}
+    <div class="row-actions" style="display:flex;gap:.5rem;flex-wrap:wrap">
+      <button class="btn primary" id="start">Configurar agora</button>
+      ${raw(s.required ? '' : '<a class="btn ghost" href="/dashboards">Voltar aos dashboards</a>')}
+    </div>
     <div id="enroll"></div>`;
   $('#start').onclick = (ev) => withLoading(ev.currentTarget, async () => {
     try {
       const r = await post('/api/me/2fa/setup');
-      ev.target.hidden = true;
+      ev.target.closest('.row-actions').hidden = true;
       $('#enroll').innerHTML = html`
         <ol class="steps-list">
           <li>Abra o aplicativo autenticador e escaneie o QR code:

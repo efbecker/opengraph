@@ -30,6 +30,22 @@ final class AuthController extends Controller
         Response::view('login', ['next' => self::safeNext((string) ($req->query['next'] ?? ''))]);
     }
 
+    /**
+     * Where to go right after a successful login. The 2FA set-up page is only a landing
+     * page when the policy really requires it for this user's role: a stale
+     * ?next=/account/security (expired session, shared browser, old bookmark) must never
+     * push an optional-2FA user (e.g. a NOC Viewer TV) into the enrolment screen.
+     */
+    public static function landing(array $user, string $next): string
+    {
+        $next = self::safeNext($next);
+        if (TwoFactor::mustEnroll($user)) {
+            $after = str_starts_with($next, '/account/security') ? '/dashboards' : $next;
+            return '/account/security?enroll=1&next=' . rawurlencode($after);
+        }
+        return str_starts_with($next, '/account/security') ? '/dashboards' : $next;
+    }
+
     public static function safeNext(string $next): string
     {
         return preg_match('#^/(?!/)[A-Za-z0-9/_\-?=&.%]*$#', $next) ? $next : '/dashboards';
@@ -93,10 +109,7 @@ final class AuthController extends Controller
             Response::json(['ok' => true, 'mfa_required' => true, 'csrf' => Session::csrfToken()]);
         }
         $this->completeLogin($req, $user, $ip, $email, 'password');
-        if (TwoFactor::requiredFor((string) $user['role'])) {
-            $next = '/account/security?enroll=1';
-        }
-        Response::json(['ok' => true, 'redirect' => $next]);
+        Response::json(['ok' => true, 'redirect' => self::landing($user, $next)]);
     }
 
     /** Second step of the login: TOTP code or a recovery code. */
@@ -141,7 +154,7 @@ final class AuthController extends Controller
         }
         unset($_SESSION['mfa_pending']);
         $this->completeLogin($req, $user, $ip, (string) $p['email'], $method);
-        $out = ['ok' => true, 'redirect' => (string) $p['next']];
+        $out = ['ok' => true, 'redirect' => self::landing($user, (string) $p['next'])];
         if ($method === 'recovery') {
             $left = TwoFactor::make()->remainingRecoveryCodes((int) $user['id']);
             $out['message'] = "Código de recuperação usado. Restam $left.";
