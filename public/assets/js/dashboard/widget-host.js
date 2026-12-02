@@ -13,7 +13,7 @@ window.addEventListener('message', (e) => {
   const msg = e.data || {};
   if (msg.type === 'og:ready') host._onReady();
   else if (msg.type === 'og:error') host.onError?.(msg.message);
-  else if (msg.type === 'og:key' && (msg.key === 'Escape' || msg.key === 'F11')) window.dispatchEvent(new CustomEvent('og:panel-key', { detail: msg.key }));
+  else if (msg.type === 'og:key' && ['Escape', 'F11', 'ArrowLeft', 'ArrowRight', ' '].includes(msg.key)) window.dispatchEvent(new CustomEvent('og:panel-key', { detail: msg.key }));
   else if (msg.type === 'og:activity') window.dispatchEvent(new Event('og:panel-activity'));
 });
 

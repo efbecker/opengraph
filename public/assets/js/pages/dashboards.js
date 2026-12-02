@@ -1,12 +1,11 @@
-// /dashboards — list, create, import, playlist
-import { get, post } from '../lib/api.js';
-import { $, $$, esc, html, raw, modal, toast, formData, withLoading, fmtDate } from '../lib/ui.js';
+// /dashboards — list, create, import, TV Wall playlists
+import { get, post, put, del } from '../lib/api.js';
+import { $, $$, esc, html, raw, modal, toast, formData, withLoading, fmtDate, confirmDialog } from '../lib/ui.js';
 import { initShell } from '../lib/shell.js';
 
 initShell();
 
-let state = { dashboards: [], tenants: [], canEdit: false };
-const picked = new Set();
+let state = { dashboards: [], tenants: [], canEdit: false, playlists: [] };
 
 function render() {
   const tenantFilter = $('#filter-tenant').value;
@@ -19,45 +18,184 @@ function render() {
     return;
   }
   grid.innerHTML = list.map((d) => html`<article class="dash-card">
-      <label class="pick" title="Adicionar à playlist"><input type="checkbox" data-pick="${d.uid}" ${raw(picked.has(d.uid) ? 'checked' : '')}></label>
       <span class="tenant-tag" style="align-self:flex-start">${d.tenant_name}</span>
       <h3><a class="stretched" href="/d/${d.uid}">${d.title}</a></h3>
       <p class="muted small" style="margin:0">${d.description || ''}</p>
       <div class="meta"><span>${d.widgets} painel(is)</span><span>${fmtDate(d.updated_at)}</span></div>
     </article>`).join('');
-  $$('[data-pick]', grid).forEach((c) => c.addEventListener('change', () => {
-    c.checked ? picked.add(c.dataset.pick) : picked.delete(c.dataset.pick);
-    $('#btn-playlist').disabled = picked.size < 2;
-    $('#btn-playlist').textContent = `▶ Playlist TV Wall${picked.size ? ` (${picked.size})` : ''}`;
+}
+
+// ------------------------------------------------------------------ saved playlists
+const fmtSecs = (s) => (s % 60 === 0 ? `${s / 60} min` : `${s} s`);
+const tvLink = (p) => `${location.origin}/tv?playlist=${p.uid}`;
+
+function renderPlaylists() {
+  const box = $('#playlists');
+  const pls = state.playlists;
+  box.hidden = !pls.length;
+  if (!pls.length) return;
+  $('#pl-list').innerHTML = pls.map((p) => html`<div class="pl-row" data-id="${p.id}">
+      <button class="btn primary sm" data-play title="Abrir no TV Wall">▶</button>
+      <div class="pl-info">
+        <b>${p.name}</b>
+        <span class="muted small">${p.items.length} dashboard(s) · ${fmtSecs(p.default_interval)} cada · ${p.tenant_name || 'Vários clientes'}</span>
+      </div>
+      <div class="pl-actions">
+        <button class="btn ghost sm" data-copy title="Copiar o link para abrir direto na TV">🔗 Link da TV</button>
+        ${raw(state.canEdit ? html`<button class="btn ghost sm" data-edit>✎ Editar</button><button class="btn ghost sm danger-text" data-del title="Excluir">🗑</button>` : '')}
+      </div>
+    </div>`).join('');
+  $$('.pl-row', box).forEach((row) => {
+    const p = pls.find((x) => x.id === Number(row.dataset.id));
+    row.querySelector('[data-play]').onclick = () => { location.href = `/tv?playlist=${p.uid}`; };
+    row.querySelector('[data-copy]').onclick = async () => {
+      try { await navigator.clipboard.writeText(tvLink(p)); toast('Link copiado. Abra-o no navegador da TV.', 'ok'); } catch { prompt('Link da TV:', tvLink(p)); }
+    };
+    row.querySelector('[data-edit]')?.addEventListener('click', () => openBuilder(p));
+    row.querySelector('[data-del]')?.addEventListener('click', async () => {
+      if (!(await confirmDialog(`Excluir a playlist “${p.name}”?`, { okText: 'Excluir' }))) return;
+      try { await del(`/api/playlists/${p.id}`); toast('Playlist excluída.', 'ok'); await loadPlaylists(); } catch (e) { toast(e.message, 'err'); }
+    });
+  });
+}
+
+async function loadPlaylists() {
+  const r = await get('/api/playlists');
+  state.playlists = r.playlists;
+  renderPlaylists();
+}
+
+// ------------------------------------------------------------------ playlist builder
+const INTERVALS = [15, 30, 60, 120, 300, 600];
+const intervalOptions = (sel, withDefault) => (withDefault ? `<option value="">Padrão</option>` : '')
+  + [...new Set([...INTERVALS, ...(sel ? [Number(sel)] : [])])].sort((a, b) => a - b)
+    .map((s) => `<option value="${s}" ${Number(sel) === s ? 'selected' : ''}>${fmtSecs(s)}</option>`).join('');
+
+function openBuilder(existing = null) {
+  const byUid = Object.fromEntries(state.dashboards.map((d) => [d.uid, d]));
+  let items = existing ? existing.items.filter((it) => byUid[it.dashboard_uid]).map((it) => ({ uid: it.dashboard_uid, interval: it.interval })) : [];
+  const m = modal({
+    title: existing ? `Editar playlist · ${existing.name}` : 'Playlist TV Wall',
+    wide: true,
+    body: `<div class="plb">
+      <section class="plb-col">
+        <div class="plb-head"><b>Dashboards disponíveis</b></div>
+        <div class="row gap">
+          <select class="sm" data-f-tenant><option value="">Todos os clientes</option>${state.tenants.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
+          <input class="sm" type="search" placeholder="Buscar…" data-f-text style="flex:1">
+        </div>
+        <div class="plb-avail" data-avail></div>
+      </section>
+      <section class="plb-col">
+        <div class="plb-head"><b>Ordem de exibição</b> <span class="muted small" data-count></span></div>
+        <ol class="plb-sel" data-sel></ol>
+        <form class="form plb-form" data-form>
+          <div class="row gap wrap">
+            <label style="flex:2">Nome da playlist <input name="name" maxlength="150" placeholder="Ex.: NOC — Telão principal" value="${esc(existing?.name || '')}"></label>
+            <label style="flex:1">Tempo padrão por dashboard <select name="default_interval">${intervalOptions(existing?.default_interval || 60, false)}</select></label>
+          </div>
+        </form>
+      </section>
+    </div>`,
+    footer: `<span class="muted small plb-tip">Arraste para reordenar. A playlist recomeça do primeiro ao terminar.</span>
+      <button class="btn ghost" data-x>Cancelar</button>
+      ${state.canEdit ? `<button class="btn ghost" data-save>💾 Salvar playlist</button>` : ''}
+      <button class="btn primary" data-go>▶ Iniciar agora</button>`,
+  });
+  const $m = (s) => m.el.querySelector(s);
+  const f = $m('[data-form]');
+
+  const renderAvail = () => {
+    const t = $m('[data-f-tenant]').value;
+    const q = $m('[data-f-text]').value.trim().toLowerCase();
+    const inList = new Set(items.map((it) => it.uid));
+    const list = state.dashboards.filter((d) => (!t || String(d.tenant_id) === t) && (!q || `${d.title} ${d.tenant_name}`.toLowerCase().includes(q)));
+    $m('[data-avail]').innerHTML = list.length ? list.map((d) => html`<button type="button" class="plb-item ${inList.has(d.uid) ? 'added' : ''}" data-add="${d.uid}">
+        <span class="plb-title">${d.title}</span><span class="tenant-tag">${d.tenant_name}</span>
+        <span class="plb-plus">${inList.has(d.uid) ? '✓' : '+'}</span></button>`).join('')
+      : '<p class="muted small">Nenhum dashboard.</p>';
+    $$('[data-add]', $m('[data-avail]')).forEach((b) => { b.onclick = () => { items.push({ uid: b.dataset.add, interval: null }); renderAll(); }; });
+  };
+
+  let dragFrom = -1;
+  const renderSel = () => {
+    const ol = $m('[data-sel]');
+    $m('[data-count]').textContent = items.length ? `(${items.length})` : '';
+    if (!items.length) {
+      ol.innerHTML = '<li class="plb-empty">Clique nos dashboards à esquerda para adicioná-los.</li>';
+      return;
+    }
+    ol.innerHTML = items.map((it, i) => {
+      const d = byUid[it.uid];
+      return html`<li class="plb-row" draggable="true" data-i="${i}">
+        <span class="plb-grip" title="Arraste para reordenar">⋮⋮</span>
+        <span class="plb-num">${i + 1}</span>
+        <span class="plb-name"><b>${d.title}</b><span class="muted small">${d.tenant_name}</span></span>
+        <select class="sm" data-iv title="Tempo na tela">${raw(intervalOptions(it.interval, true))}</select>
+        <button type="button" class="icon-btn" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button type="button" class="icon-btn" data-down title="Descer" ${i === items.length - 1 ? 'disabled' : ''}>↓</button>
+        <button type="button" class="icon-btn" data-rm title="Remover">✕</button>
+      </li>`;
+    }).join('');
+    $$('.plb-row', ol).forEach((li) => {
+      const i = Number(li.dataset.i);
+      const move = (to) => { const [x] = items.splice(i, 1); items.splice(to, 0, x); renderAll(); };
+      li.querySelector('[data-up]').onclick = () => move(i - 1);
+      li.querySelector('[data-down]').onclick = () => move(i + 1);
+      li.querySelector('[data-rm]').onclick = () => { items.splice(i, 1); renderAll(); };
+      li.querySelector('[data-iv]').onchange = (e) => { items[i].interval = e.target.value ? Number(e.target.value) : null; };
+      li.addEventListener('dragstart', (e) => { dragFrom = i; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); });
+      li.addEventListener('dragend', () => li.classList.remove('dragging'));
+      li.addEventListener('dragover', (e) => { e.preventDefault(); li.classList.add('over'); });
+      li.addEventListener('dragleave', () => li.classList.remove('over'));
+      li.addEventListener('drop', (e) => { e.preventDefault(); li.classList.remove('over'); if (dragFrom >= 0 && dragFrom !== i) { const [x] = items.splice(dragFrom, 1); items.splice(i, 0, x); dragFrom = -1; renderAll(); } });
+    });
+  };
+  const renderAll = () => { renderAvail(); renderSel(); };
+  $m('[data-f-tenant]').onchange = renderAvail;
+  $m('[data-f-text]').oninput = renderAvail;
+  renderAll();
+
+  m.el.querySelector('[data-x]').onclick = m.close;
+  m.el.querySelector('[data-go]').onclick = () => {
+    if (!items.length) return toast('Adicione ao menos um dashboard.', 'warn');
+    const fd = formData(f);
+    const sameAsSaved = existing && JSON.stringify(existing.items.map((x) => [x.dashboard_uid, x.interval ?? null])) === JSON.stringify(items.map((x) => [x.uid, x.interval]))
+      && Number(fd.default_interval) === existing.default_interval;
+    if (sameAsSaved) { location.href = `/tv?playlist=${existing.uid}`; return; }
+    if (items.some((x) => x.interval)) {
+      toast('Tempos individuais só valem em playlists salvas; iniciando com o tempo padrão.', 'warn', 4000);
+    }
+    location.href = `/tv?d=${items.map((x) => x.uid).join(',')}&interval=${fd.default_interval}`;
+  };
+  m.el.querySelector('[data-save]')?.addEventListener('click', (ev) => withLoading(ev.currentTarget, async () => {
+    const fd = formData(f);
+    if (!fd.name.trim()) { f.name.focus(); return toast('Dê um nome à playlist para salvá-la.', 'warn'); }
+    if (!items.length) return toast('Adicione ao menos um dashboard.', 'warn');
+    const body = { name: fd.name.trim(), default_interval: Number(fd.default_interval), items: items.map((x) => ({ dashboard_uid: x.uid, interval: x.interval })) };
+    try {
+      if (existing) await put(`/api/playlists/${existing.id}`, body); else await post('/api/playlists', body);
+      toast('Playlist salva.', 'ok');
+      m.close();
+      await loadPlaylists();
+    } catch (e) { toast(e.message, 'err'); }
   }));
 }
 
 async function load() {
   const [d, t] = await Promise.all([get('/api/dashboards'), get('/api/tenants')]);
-  state = { dashboards: d.dashboards, tenants: t.tenants, canEdit: d.can_edit };
+  state = { ...state, dashboards: d.dashboards, tenants: t.tenants, canEdit: d.can_edit };
   const sel = $('#filter-tenant');
   sel.innerHTML = '<option value="">Todos os clientes</option>' + state.tenants.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
   $$('.editor-only').forEach((b) => { b.hidden = !state.canEdit; });
+  $('#btn-playlist').disabled = !state.dashboards.length;
   render();
+  loadPlaylists().catch((e) => toast(e.message, 'err'));
 }
 
 $('#filter-tenant').addEventListener('change', render);
 $('#filter-text').addEventListener('input', render);
-
-$('#btn-playlist').addEventListener('click', () => {
-  const m = modal({
-    title: 'Playlist TV Wall',
-    body: `<form class="form"><p class="muted">${picked.size} dashboards serão exibidos em rotação no modo NOC (tela cheia).</p>
-      <label>Intervalo de rotação <select name="interval"><option value="30">30 s</option><option value="60" selected>1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label></form>`,
-    footer: '<button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-go>Iniciar</button>',
-  });
-  m.el.querySelector('[data-x]').onclick = m.close;
-  m.el.querySelector('[data-go]').onclick = () => {
-    const list = [...picked];
-    const interval = m.el.querySelector('[name=interval]').value;
-    location.href = `/d/${list[0]}?kiosk=1&playlist=${list.join(',')}&interval=${interval}`;
-  };
-});
+$('#btn-playlist').addEventListener('click', () => openBuilder());
 
 // ------------------------------------------------------------------ helpers (templates / Grafana import)
 let templatesCache = null;

@@ -280,45 +280,59 @@ function openSettings() {
   });
 }
 
-// ------------------------------------------------------------------ kiosk / playlist
+// ------------------------------------------------------------------ kiosk / TV
+// embed=1: shown inside the /tv player, which owns rotation, fullscreen and keys.
+const EMBED = params.get('embed') === '1' && window.parent !== window;
+const toTv = (msg) => window.parent.postMessage(msg, location.origin);
+if (EMBED) document.body.classList.add('kiosk', 'embed');
 let cursorTimer = null;
 function enterKiosk(requestFs = true) {
   document.body.classList.add('kiosk');
-  const hint = $('#kiosk-hint');
-  hint.hidden = false;
-  hint.classList.remove('fade');
-  setTimeout(() => hint.classList.add('fade'), 3000);
-  if (requestFs && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  if (EMBED) document.body.classList.add('embed');
+  else {
+    const hint = $('#kiosk-hint');
+    hint.hidden = false;
+    hint.classList.remove('fade');
+    setTimeout(() => hint.classList.add('fade'), 3000);
+    if (requestFs && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  }
   if (editing) setEditing(false);
   setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
 }
 function exitKiosk() {
+  if (EMBED) { toTv({ type: 'og:tv-key', key: 'Escape' }); return; }
   document.body.classList.remove('kiosk');
   $('#kiosk-hint').hidden = true;
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-  clearTimeout(playlistTimer);
   const p = new URLSearchParams(location.search);
-  if (p.has('kiosk') || p.has('playlist')) {
-    p.delete('kiosk'); p.delete('playlist'); p.delete('interval');
+  if (p.has('kiosk')) {
+    p.delete('kiosk');
     history.replaceState(null, '', `${location.pathname}?${p}`);
-    clearTimeout(playlistTimer);
-    $('.playlist-bar')?.remove();
   }
   setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
 }
+const TV_KEYS = ['Escape', 'F11', 'ArrowLeft', 'ArrowRight', ' '];
 function handleKey(key, ev) {
+  if (EMBED) {
+    if (TV_KEYS.includes(key)) { ev?.preventDefault(); toTv({ type: 'og:tv-key', key }); }
+    return;
+  }
   if (key === 'F11') { ev?.preventDefault(); document.body.classList.contains('kiosk') ? exitKiosk() : enterKiosk(); }
   else if (key === 'Escape' && document.body.classList.contains('kiosk') && !document.querySelector('.modal-backdrop')) exitKiosk();
 }
 document.addEventListener('keydown', (e) => handleKey(e.key, e));
 // Esc/F11 pressed while a panel (iframe) has focus.
 window.addEventListener('og:panel-key', (e) => handleKey(e.detail));
-// In fullscreen the browser consumes Esc itself (only "fullscreenchange" fires): leaving
-// fullscreen always leaves TV mode, playlist included.
+// In fullscreen the browser consumes Esc itself (only "fullscreenchange" fires).
 document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement && document.body.classList.contains('kiosk')) exitKiosk();
+  if (!EMBED && !document.fullscreenElement && document.body.classList.contains('kiosk')) exitKiosk();
 });
+let lastActivity = 0;
 function showCursor() {
+  if (EMBED) {
+    const now = Date.now();
+    if (now - lastActivity > 300) { lastActivity = now; toTv({ type: 'og:tv-activity' }); }
+  }
   if (!document.body.classList.contains('kiosk')) return;
   document.body.classList.add('show-cursor');
   clearTimeout(cursorTimer);
@@ -327,19 +341,10 @@ function showCursor() {
 document.addEventListener('mousemove', showCursor);
 window.addEventListener('og:panel-activity', showCursor);
 
-let playlistTimer = null;
-function startPlaylist() {
-  const list = (params.get('playlist') || '').split(',').filter((x) => /^[0-9a-f-]{36}$/.test(x));
-  if (list.length < 2) return;
-  const interval = Math.max(10, Number(params.get('interval')) || 60);
-  const idx = Math.max(0, list.indexOf(dash.uid));
-  const next = list[(idx + 1) % list.length];
-  const bar = document.body.appendChild(el('<div class="playlist-bar" style="width:0"></div>'));
-  requestAnimationFrame(() => { bar.style.transitionDuration = `${interval}s`; bar.style.width = '100%'; });
-  playlistTimer = setTimeout(() => {
-    const p = new URLSearchParams(location.search);
-    location.href = `/d/${next}?${p}`;
-  }, interval * 1000);
+// Old links (/d/{uid}?kiosk=1&playlist=a,b,c&interval=N) open the TV Wall player.
+if (!EMBED && params.get('playlist')) {
+  const list = params.get('playlist').split(',').filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  if (list.length) location.replace(`/tv?d=${list.join(',')}&interval=${Number(params.get('interval')) || 60}`);
 }
 
 // ------------------------------------------------------------------ boot
@@ -389,10 +394,7 @@ async function boot() {
   } catch { /* ignore */ }
   await fetchData();
   schedule();
-  if (params.get('kiosk') === '1' || params.get('playlist')) {
-    enterKiosk(false);
-    startPlaylist();
-  }
+  if (params.get('kiosk') === '1' || EMBED) enterKiosk(false);
 }
 
 boot().catch((e) => {

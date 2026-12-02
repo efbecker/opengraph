@@ -390,7 +390,7 @@
 
   // Keys pressed while a panel has focus never reach the dashboard page: forward the ones it needs.
   window.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' || e.key === 'F11') {
+    if (['Escape', 'F11', 'ArrowLeft', 'ArrowRight', ' '].indexOf(e.key) >= 0 && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) {
       if (e.key === 'F11') e.preventDefault();
       post({ type: 'og:key', key: e.key });
     }
