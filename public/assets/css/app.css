@@ -260,6 +260,13 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-radius
 .tpl-card:hover { border-color: var(--accent); }
 .tpl-card .ico { font-size: 1.6rem; }
 .tpl-card small { color: var(--muted); }
+/* Novo dashboard a partir de modelo / importação do Grafana */
+.tpl-pick { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.tpl-pick .tpl-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.tpl-pick .tpl-card small { font-size: .78rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.form fieldset.vars { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .6rem .8rem .8rem; display: flex; flex-direction: column; gap: .6rem; margin: 0; }
+.form fieldset.vars legend { color: var(--muted); font-size: .8rem; padding: 0 .3rem; }
+.metric-row .query-field { display: flex; flex-direction: column; gap: .5rem; }
 .sdk-doc { font-size: .85rem; }
 .sdk-doc code { color: var(--accent); }
 .sdk-doc pre { background: #030711; border: 1px solid var(--line); padding: .6rem; border-radius: 6px; overflow: auto; }
@@ -272,11 +279,3 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-radius
   .hide-sm { display: none; }
   .nav a { padding: .35rem .45rem; }
 }
-
-/* Novo dashboard a partir de modelo / importação do Grafana */
-.tpl-pick { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
-.tpl-pick .tpl-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-.tpl-pick .tpl-card small { font-size: .78rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.form fieldset.vars { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .6rem .8rem .8rem; display: flex; flex-direction: column; gap: .6rem; margin: 0; }
-.form fieldset.vars legend { color: var(--muted); font-size: .8rem; padding: 0 .3rem; }
-.metric-row .query-field { display: flex; flex-direction: column; gap: .5rem; }
