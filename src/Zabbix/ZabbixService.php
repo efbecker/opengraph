@@ -19,8 +19,11 @@ final class ZabbixService
     /** Read-only methods the proxy accepts. */
     public const ALLOWED_METHODS = [
         'apiinfo.version', 'hostgroup.get', 'host.get', 'item.get',
-        'history.get', 'trend.get', 'trigger.get', 'problem.get',
+        'history.get', 'trend.get', 'trigger.get', 'problem.get', 'event.get',
     ];
+
+    /** Metric query modes (Grafana Zabbix datasource style). */
+    public const QUERY_MODES = ['metrics', 'text', 'problems', 'problems_history'];
 
     public const RANGES = ['15m' => 900, '1h' => 3600, '6h' => 21600, '24h' => 86400, '7d' => 604800, '30d' => 2592000];
 
@@ -28,6 +31,9 @@ final class ZabbixService
 
     /** @var array<int,ZabbixClient> */
     private array $clients = [];
+
+    /** @var array<int,list<string>|null> allowed host group ids per connection (null = unrestricted) */
+    private array $scopes = [];
 
     public function __construct(private Database $db, private Crypto $crypto)
     {
@@ -119,6 +125,107 @@ final class ZabbixService
         if (!$conn['is_active']) {
             throw new HttpException(422, 'Conexão Zabbix desativada.');
         }
+        $scope = $this->allowedGroupIds($conn);
+        if ($scope !== null) {
+            $params = $this->applyScope($conn, $method, $params, $scope);
+            if ($params === null) {
+                return [];
+            }
+        }
+        return $this->cachedCall($conn, $method, $params, $ttl);
+    }
+
+    /**
+     * Host groups this connection may read, from its optional "allowed_groups"
+     * filter (exact name or /regex/). Protects tenants that share one Zabbix
+     * API token: every proxied call is confined to these groups.
+     *
+     * @return list<string>|null null = unrestricted
+     */
+    public function allowedGroupIds(array $conn): ?array
+    {
+        $filter = trim((string) ($conn['allowed_groups'] ?? ''));
+        if ($filter === '') {
+            return null;
+        }
+        $id = (int) ($conn['id'] ?? 0);
+        if ($id && array_key_exists($id, $this->scopes)) {
+            return $this->scopes[$id];
+        }
+        $match = self::filterMatcher($filter);
+        $groups = (array) $this->cachedCall($conn, 'hostgroup.get', ['output' => ['groupid', 'name']], max(300, (int) $conn['cache_ttl_s']));
+        $ids = [];
+        foreach ($groups as $g) {
+            if ($match === null || $match((string) $g['name'])) {
+                $ids[] = (string) $g['groupid'];
+            }
+        }
+        if ($id) {
+            $this->scopes[$id] = $ids;
+        }
+        return $ids;
+    }
+
+    /** @return array<string,mixed>|null null = nothing visible */
+    private function applyScope(array $conn, string $method, array $params, array $scope): ?array
+    {
+        if (!$scope) {
+            return $method === 'apiinfo.version' ? $params : null;
+        }
+        switch ($method) {
+            case 'apiinfo.version':
+                return $params;
+            case 'history.get':
+            case 'trend.get':
+                $ids = self::ids($params['itemids'] ?? null);
+                if (!$ids) {
+                    return null;
+                }
+                $ok = (array) $this->cachedCall($conn, 'item.get', [
+                    'itemids' => $ids, 'groupids' => $scope, 'output' => ['itemid'], 'webitems' => true,
+                ], null);
+                $params['itemids'] = array_values(array_intersect($ids, array_map('strval', array_column($ok, 'itemid'))));
+                return $params['itemids'] ? $params : null;
+            default:
+                $want = self::ids($params['groupids'] ?? null);
+                $groups = $want ? array_values(array_intersect($want, $scope)) : $scope;
+                if (!$groups) {
+                    return null;
+                }
+                $params['groupids'] = $groups;
+                return $params;
+        }
+    }
+
+    /**
+     * Grafana Zabbix style name filter: '' or '*' = everything, '/re/flags' = regex,
+     * anything else = exact name.
+     *
+     * @return (\Closure(string):bool)|null null = matches everything
+     */
+    public static function filterMatcher(string $filter): ?\Closure
+    {
+        $f = trim($filter);
+        if ($f === '' || $f === '*' || $f === '/.*/') {
+            return null;
+        }
+        if (preg_match('~^/(.+)/([a-z]*)$~s', $f, $m)) {
+            if (str_contains($m[1], "\x01")) {
+                throw new HttpException(422, "Regex inválida: $f");
+            }
+            $flags = implode('', array_unique(str_split(preg_replace('/[^imsx]/', '', $m[2]) . 'u')));
+            $re = "\x01" . $m[1] . "\x01" . $flags;
+            if (@preg_match($re, '') === false) {
+                throw new HttpException(422, "Regex inválida: $f");
+            }
+            return static fn (string $s): bool => preg_match($re, $s) === 1;
+        }
+        return static fn (string $s): bool => $s === $f;
+    }
+
+    /** Cached raw call (no scope checks): callers must already be authorised. */
+    private function cachedCall(array $conn, string $method, array $params, ?int $ttl): mixed
+    {
         $ttl ??= (int) $conn['cache_ttl_s'];
         $id = (int) $conn['id'];
         $key = hash('sha256', $id . '|' . $method . '|' . json_encode($params));
@@ -233,6 +340,8 @@ final class ZabbixService
                         $out[$m['alias']] = $this->resolveTriggers($conn, $m);
                     } elseif ($type === 'hosts') {
                         $out[$m['alias']] = $this->resolveHosts($conn, $m);
+                    } elseif ($type === 'query') {
+                        $out[$m['alias']] = $this->resolveQuery($conn, $m, $from, $till, $seconds);
                     }
                 } catch (\Throwable $e) {
                     $out[$m['alias']] = ['error' => $e->getMessage()];
@@ -274,40 +383,8 @@ final class ZabbixService
 
         // History for numeric items (float=0, unsigned=3). Trends for long ranges.
         $numeric = array_values(array_filter($byId, fn ($r) => in_array((int) $r['value_type'], [0, 3], true)));
-        $series = [];
         $wantHistory = array_filter($metrics, fn ($m) => ($m['history'] ?? true) !== false);
-        if ($numeric && $wantHistory) {
-            $useTrends = $seconds > 86400;
-            foreach ([0, 3] as $vt) {
-                $ids = array_column(array_filter($numeric, fn ($r) => (int) $r['value_type'] === $vt), 'itemid');
-                if (!$ids) {
-                    continue;
-                }
-                if ($useTrends) {
-                    $data = $this->query($conn, 'trend.get', [
-                        'itemids' => $ids, 'time_from' => $from, 'time_till' => $till,
-                        'output' => ['itemid', 'clock', 'value_avg', 'value_min', 'value_max'],
-                        'limit' => 50000,
-                    ]);
-                    foreach ((array) $data as $p) {
-                        $series[(string) $p['itemid']][] = [(int) $p['clock'] * 1000, (float) $p['value_avg']];
-                    }
-                } else {
-                    $data = $this->query($conn, 'history.get', [
-                        'history' => $vt, 'itemids' => $ids, 'time_from' => $from, 'time_till' => $till,
-                        'output' => ['itemid', 'clock', 'value'], 'sortfield' => 'clock', 'sortorder' => 'ASC',
-                        'limit' => 100000,
-                    ]);
-                    foreach ((array) $data as $p) {
-                        $series[(string) $p['itemid']][] = [(int) $p['clock'] * 1000, (float) $p['value']];
-                    }
-                }
-            }
-            foreach ($series as $id => $pts) {
-                usort($pts, fn ($a, $b) => $a[0] <=> $b[0]);
-                $series[$id] = self::downsample($pts, self::MAX_POINTS);
-            }
-        }
+        $series = $numeric && $wantHistory ? $this->fetchSeries($conn, $numeric, $from, $till, $seconds, self::MAX_POINTS) : [];
 
         $out = [];
         foreach ($metrics as $m) {
@@ -342,6 +419,47 @@ final class ZabbixService
         return $out;
     }
 
+    /**
+     * History (or trends above 24 h) for numeric items, downsampled.
+     *
+     * @param list<array<string,mixed>> $rows item.get rows (itemid, value_type)
+     * @return array<string,list<array{0:int,1:float}>> itemid => [[ms, value], ...]
+     */
+    private function fetchSeries(array $conn, array $rows, int $from, int $till, int $seconds, int $maxPoints): array
+    {
+        $series = [];
+        $useTrends = $seconds > 86400;
+        foreach ([0, 3] as $vt) {
+            $ids = array_values(array_map('strval', array_column(array_filter($rows, fn ($r) => (int) $r['value_type'] === $vt), 'itemid')));
+            foreach (array_chunk($ids, 200) as $chunk) {
+                if ($useTrends) {
+                    $data = $this->query($conn, 'trend.get', [
+                        'itemids' => $chunk, 'time_from' => $from, 'time_till' => $till,
+                        'output' => ['itemid', 'clock', 'value_avg', 'value_min', 'value_max'],
+                        'limit' => 100000,
+                    ]);
+                    foreach ((array) $data as $p) {
+                        $series[(string) $p['itemid']][] = [(int) $p['clock'] * 1000, (float) $p['value_avg']];
+                    }
+                } else {
+                    $data = $this->query($conn, 'history.get', [
+                        'history' => $vt, 'itemids' => $chunk, 'time_from' => $from, 'time_till' => $till,
+                        'output' => ['itemid', 'clock', 'value'], 'sortfield' => 'clock', 'sortorder' => 'ASC',
+                        'limit' => 100000,
+                    ]);
+                    foreach ((array) $data as $p) {
+                        $series[(string) $p['itemid']][] = [(int) $p['clock'] * 1000, (float) $p['value']];
+                    }
+                }
+            }
+        }
+        foreach ($series as $id => $pts) {
+            usort($pts, fn ($a, $b) => $a[0] <=> $b[0]);
+            $series[$id] = self::downsample($pts, $maxPoints);
+        }
+        return $series;
+    }
+
     /** Bucket-average downsampling to keep payloads small for TV walls. */
     public static function downsample(array $pts, int $max): array
     {
@@ -372,6 +490,226 @@ final class ZabbixService
             $p['triggerids'] = $t;
         }
         return $p;
+    }
+
+    /**
+     * Grafana-style query (alexanderzobnin Zabbix datasource semantics): group / host / item
+     * filters by exact name or /regex/, returned as Grafana data frames so that HTML Graphics
+     * panels written for Grafana (data.series[].fields[]) run unchanged.
+     *
+     * @return array<string,mixed>
+     */
+    private function resolveQuery(array $conn, array $m, int $from, int $till, int $seconds): array
+    {
+        $mode = in_array($m['mode'] ?? '', self::QUERY_MODES, true) ? $m['mode'] : 'metrics';
+        $ref = (string) ($m['ref_id'] ?? $m['alias']);
+        $warnings = [];
+        $discoveryTtl = max(300, (int) $conn['cache_ttl_s']);
+
+        $gm = self::filterMatcher((string) ($m['group_filter'] ?? ''));
+        $hm = self::filterMatcher((string) ($m['host_filter'] ?? ''));
+
+        // Groups (always listed: cheap, cached, and names are needed for problems).
+        $groups = (array) $this->query($conn, 'hostgroup.get', ['output' => ['groupid', 'name']], $discoveryTtl);
+        if ($gm !== null) {
+            $groups = array_values(array_filter($groups, fn ($g) => $gm((string) $g['name'])));
+            if (!$groups) {
+                return $this->frames($ref, [], ['Nenhum host group corresponde a "' . ($m['group_filter'] ?? '') . '".']);
+            }
+        }
+        $scope = [];
+        if ($gm !== null) {
+            $scope['groupids'] = array_values(array_map('strval', array_column($groups, 'groupid')));
+        }
+        if ($hm !== null) {
+            $hosts = (array) $this->query($conn, 'host.get', $scope + [
+                'output' => ['hostid', 'host', 'name'], 'sortfield' => 'name',
+            ], $discoveryTtl);
+            $hosts = array_values(array_filter($hosts, fn ($h) => $hm((string) $h['name']) || $hm((string) $h['host'])));
+            if (!$hosts) {
+                return $this->frames($ref, [], ['Nenhum host corresponde a "' . ($m['host_filter'] ?? '') . '".']);
+            }
+            $scope = ['hostids' => array_values(array_map('strval', array_column($hosts, 'hostid')))];
+        }
+
+        if ($mode === 'problems' || $mode === 'problems_history') {
+            $groupRefs = count($groups) === 1 ? [['groupid' => (string) $groups[0]['groupid'], 'name' => $groups[0]['name']]] : [];
+            $list = $mode === 'problems'
+                ? $this->activeProblems($conn, $m, $scope, $groupRefs)
+                : $this->problemHistory($conn, $m, $scope, $groupRefs, $from, $till);
+            return $this->frames($ref, [[
+                'refId' => $ref, 'name' => 'problems',
+                'fields' => [['name' => 'Problems', 'type' => 'other', 'values' => $list, 'config' => new \stdClass()]],
+            ]], $warnings, count($list));
+        }
+
+        // ------------------------------------------------------------ items
+        if (!$scope) {
+            throw new HttpException(422, 'Defina um filtro de grupo ou de host (consultas sem filtro varreriam o Zabbix inteiro).');
+        }
+        if (trim((string) ($m['item_filter'] ?? '')) === '') {
+            return $this->frames($ref, [], ['Filtro de item vazio.']);
+        }
+        $im = self::filterMatcher((string) $m['item_filter']);
+        $text = $mode === 'text';
+        $params = $scope + [
+            'output' => ['itemid', 'name', 'key_', 'units', 'value_type', 'hostid', 'lastvalue', 'lastclock', 'state'],
+            'selectHosts' => ['hostid', 'name', 'host'],
+            'webitems' => true,
+            'filter' => ['value_type' => $text ? [1, 2, 4] : [0, 3]],
+            'sortfield' => 'name',
+        ];
+        if (empty($m['show_disabled'])) {
+            $params['monitored'] = true;
+        }
+        $items = (array) $this->query($conn, 'item.get', $params, max(120, (int) $conn['cache_ttl_s']));
+        if ($im !== null) {
+            $items = array_values(array_filter($items, fn ($i) => $im((string) $i['name'])));
+        }
+        if (count($items) > 1000) {
+            $warnings[] = count($items) . ' itens correspondem ao filtro; apenas os 1000 primeiros foram consultados.';
+            $items = array_slice($items, 0, 1000);
+        }
+        if (!$items) {
+            return $this->frames($ref, [], ['Nenhum item corresponde a "' . $m['item_filter'] . '".']);
+        }
+
+        $maxPoints = max(60, min(self::MAX_POINTS, intdiv(60000, count($items))));
+        $series = $text ? [] : $this->fetchSeries($conn, $items, $from, $till, $seconds, $maxPoints);
+        $hostIds = array_unique(array_map(fn ($i) => (string) $i['hostid'], $items));
+        $frames = [];
+        foreach ($items as $it) {
+            $host = (string) ($it['hosts'][0]['name'] ?? '');
+            $display = count($hostIds) > 1 ? "$host: {$it['name']}" : (string) $it['name'];
+            if ($text) {
+                $times = (int) $it['lastclock'] > 0 ? [(int) $it['lastclock'] * 1000] : [];
+                $values = $times ? [(string) $it['lastvalue']] : [];
+            } else {
+                $pts = $series[(string) $it['itemid']] ?? [];
+                $times = array_column($pts, 0);
+                $values = array_column($pts, 1);
+            }
+            $frames[] = [
+                'refId' => $ref,
+                'name' => $display,
+                'fields' => [
+                    ['name' => 'time', 'type' => 'time', 'values' => $times, 'config' => new \stdClass()],
+                    [
+                        'name' => (string) $it['name'], 'type' => $text ? 'string' : 'number', 'values' => $values,
+                        'labels' => ['host' => $host, 'item' => (string) $it['name'], 'item_key' => (string) $it['key_']],
+                        'config' => ['displayNameFromDS' => $display, 'unit' => (string) $it['units']],
+                    ],
+                ],
+                'meta' => ['itemid' => (string) $it['itemid'], 'hostid' => (string) $it['hostid'], 'units' => (string) $it['units'],
+                    'unsupported' => (int) ($it['state'] ?? 0) === 1],
+            ];
+        }
+        return $this->frames($ref, $frames, $warnings, count($frames));
+    }
+
+    private function frames(string $ref, array $frames, array $warnings = [], int $count = 0): array
+    {
+        return array_filter([
+            'type' => 'frames', 'ref_id' => $ref, 'value' => $count, 'units' => '', 'clock' => time(),
+            'frames' => $frames, 'warnings' => $warnings,
+        ], fn ($v) => $v !== []) + ['frames' => []];
+    }
+
+    /** Problem filters shared by problem.get / event.get. */
+    private static function problemFilters(array $m): array
+    {
+        $p = [];
+        $min = max(0, min(5, (int) ($m['min_severity'] ?? 0)));
+        if ($min > 0) {
+            $p['severities'] = range($min, 5);
+        }
+        $ack = (int) ($m['acknowledged'] ?? 2);
+        if ($ack === 0 || $ack === 1) {
+            $p['acknowledged'] = $ack === 1;
+        }
+        return $p;
+    }
+
+    /** Active problems in the Grafana Zabbix "ProblemDTO" shape. */
+    private function activeProblems(array $conn, array $m, array $scope, array $groupRefs): array
+    {
+        $limit = max(1, min(2000, (int) ($m['limit'] ?? 1000)));
+        $problems = (array) $this->query($conn, 'problem.get', $scope + self::problemFilters($m) + [
+            'output' => 'extend', 'source' => 0, 'object' => 0, 'recent' => false,
+            'selectAcknowledges' => ['clock', 'message', 'action'], 'selectTags' => 'extend',
+            'sortfield' => ['eventid'], 'sortorder' => 'DESC', 'limit' => $limit,
+        ]);
+        if (!$problems) {
+            return [];
+        }
+        $triggerIds = array_values(array_unique(array_map(fn ($p) => (string) $p['objectid'], $problems)));
+        $triggers = [];
+        foreach (array_chunk($triggerIds, 500) as $chunk) {
+            foreach ((array) $this->query($conn, 'trigger.get', $scope + [
+                'triggerids' => $chunk, 'monitored' => true, 'expandDescription' => true,
+                'output' => ['triggerid', 'description', 'priority', 'url', 'comments', 'value', 'manual_close'],
+                'selectHosts' => ['hostid', 'name', 'host', 'maintenance_status'],
+            ]) as $t) {
+                $triggers[(string) $t['triggerid']] = $t;
+            }
+        }
+        $out = [];
+        foreach ($problems as $p) {
+            $t = $triggers[(string) $p['objectid']] ?? null;
+            if (!$t) {
+                continue; // disabled / unmonitored trigger or host
+            }
+            $hosts = array_map(fn ($h) => $h + ['maintenance_status' => '0'], (array) ($t['hosts'] ?? []));
+            if (empty($m['hosts_in_maintenance']) && array_filter($hosts, fn ($h) => (string) $h['maintenance_status'] === '1')) {
+                continue;
+            }
+            $out[] = self::problemDto($p, $t, $hosts, $groupRefs, '1');
+        }
+        return $out;
+    }
+
+    /** Problem events (resolved or not) that started inside the time range. */
+    private function problemHistory(array $conn, array $m, array $scope, array $groupRefs, int $from, int $till): array
+    {
+        $limit = max(1, min(5000, (int) ($m['limit'] ?? 1000)));
+        $events = (array) $this->query($conn, 'event.get', $scope + self::problemFilters($m) + [
+            'output' => ['eventid', 'clock', 'name', 'severity', 'r_eventid', 'acknowledged', 'objectid', 'opdata', 'suppressed'],
+            'source' => 0, 'object' => 0, 'value' => 1, 'time_from' => $from, 'time_till' => $till,
+            'selectHosts' => ['hostid', 'name', 'host', 'maintenance_status'], 'selectTags' => 'extend',
+            'sortfield' => ['clock', 'eventid'], 'sortorder' => 'DESC', 'limit' => $limit,
+        ]);
+        $out = [];
+        foreach ($events as $e) {
+            $hosts = array_map(fn ($h) => $h + ['maintenance_status' => '0'], (array) ($e['hosts'] ?? []));
+            $out[] = self::problemDto($e, ['priority' => $e['severity'] ?? 0], $hosts, $groupRefs, (string) ($e['r_eventid'] ?? '0') !== '0' ? '0' : '1');
+        }
+        return $out;
+    }
+
+    private static function problemDto(array $p, array $t, array $hosts, array $groupRefs, string $value): array
+    {
+        return [
+            'eventid' => (string) $p['eventid'],
+            'triggerid' => (string) ($p['objectid'] ?? ''),
+            'name' => (string) ($p['name'] ?? ($t['description'] ?? '')),
+            'description' => (string) ($t['description'] ?? ($p['name'] ?? '')),
+            'severity' => (string) ($p['severity'] ?? ($t['priority'] ?? '0')),
+            'priority' => (string) ($t['priority'] ?? ($p['severity'] ?? '0')),
+            'timestamp' => (string) ($p['clock'] ?? ''),
+            'acknowledged' => (string) ($p['acknowledged'] ?? '0'),
+            'acknowledges' => is_array($p['acknowledges'] ?? null) ? $p['acknowledges'] : [],
+            'suppressed' => (string) ($p['suppressed'] ?? '0'),
+            'opdata' => (string) ($p['opdata'] ?? ''),
+            'tags' => is_array($p['tags'] ?? null) ? array_values($p['tags']) : [],
+            'hosts' => array_values($hosts),
+            'host' => (string) ($hosts[0]['name'] ?? ''),
+            'hostTechName' => (string) ($hosts[0]['host'] ?? ''),
+            'groups' => $groupRefs,
+            'url' => (string) ($t['url'] ?? ''),
+            'comments' => (string) ($t['comments'] ?? ''),
+            'r_eventid' => (string) ($p['r_eventid'] ?? '0'),
+            'value' => $value,
+        ];
     }
 
     private function resolveTriggers(array $conn, array $m): array

@@ -127,6 +127,8 @@ $r->post('/api/zabbix/preview', [$zbx, 'preview']);
 $r->get('/api/dashboards', [$dash, 'index']);
 $r->post('/api/dashboards', [$dash, 'create']);
 $r->post('/api/dashboards/import', [$dash, 'import']);
+$r->post('/api/dashboards/grafana-variables', [$dash, 'grafanaVariables']);
+$r->get('/api/dashboard-templates', [$dash, 'templates']);
 $r->get('/api/dashboards/{id}', [$dash, 'show']);
 $r->put('/api/dashboards/{id}', [$dash, 'update']);
 $r->delete('/api/dashboards/{id}', [$dash, 'destroy']);
