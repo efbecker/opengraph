@@ -296,6 +296,7 @@ function exitKiosk() {
   document.body.classList.remove('kiosk');
   $('#kiosk-hint').hidden = true;
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  clearTimeout(playlistTimer);
   const p = new URLSearchParams(location.search);
   if (p.has('kiosk') || p.has('playlist')) {
     p.delete('kiosk'); p.delete('playlist'); p.delete('interval');
@@ -305,19 +306,26 @@ function exitKiosk() {
   }
   setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
 }
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'F11') { e.preventDefault(); document.body.classList.contains('kiosk') ? exitKiosk() : enterKiosk(); }
-  else if (e.key === 'Escape' && document.body.classList.contains('kiosk') && !document.querySelector('.modal-backdrop')) exitKiosk();
-});
+function handleKey(key, ev) {
+  if (key === 'F11') { ev?.preventDefault(); document.body.classList.contains('kiosk') ? exitKiosk() : enterKiosk(); }
+  else if (key === 'Escape' && document.body.classList.contains('kiosk') && !document.querySelector('.modal-backdrop')) exitKiosk();
+}
+document.addEventListener('keydown', (e) => handleKey(e.key, e));
+// Esc/F11 pressed while a panel (iframe) has focus.
+window.addEventListener('og:panel-key', (e) => handleKey(e.detail));
+// In fullscreen the browser consumes Esc itself (only "fullscreenchange" fires): leaving
+// fullscreen always leaves TV mode, playlist included.
 document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement && document.body.classList.contains('kiosk') && !params.get('playlist')) exitKiosk();
+  if (!document.fullscreenElement && document.body.classList.contains('kiosk')) exitKiosk();
 });
-document.addEventListener('mousemove', () => {
+function showCursor() {
   if (!document.body.classList.contains('kiosk')) return;
   document.body.classList.add('show-cursor');
   clearTimeout(cursorTimer);
   cursorTimer = setTimeout(() => document.body.classList.remove('show-cursor'), 2500);
-});
+}
+document.addEventListener('mousemove', showCursor);
+window.addEventListener('og:panel-activity', showCursor);
 
 let playlistTimer = null;
 function startPlaylist() {
@@ -362,6 +370,7 @@ async function boot() {
   $('#refresh-picker').onchange = (e) => { refresh = e.target.value; syncUrl(); schedule(); };
   $('#btn-refresh').onclick = fetchData;
   $('#btn-kiosk').onclick = () => enterKiosk(true);
+  $('#btn-kiosk-exit').onclick = exitKiosk;
   if (canEdit) {
     $('#btn-edit').onclick = () => setEditing(!editing);
     $('#btn-add-widget').onclick = addWidget;

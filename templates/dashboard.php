@@ -40,4 +40,5 @@ include __DIR__ . '/partials/topbar.php';
   </div>
 </main>
 <div class="kiosk-hint" id="kiosk-hint" hidden>Pressione <kbd>Esc</kbd> para sair do modo TV</div>
+<button class="btn ghost sm kiosk-exit" id="btn-kiosk-exit" title="Sair do modo TV (Esc)">✕ Sair do modo TV</button>
 <?php include __DIR__ . '/partials/foot.php'; ?>

@@ -232,6 +232,8 @@ body.kiosk { cursor: none; }
 body.kiosk.show-cursor { cursor: default; }
 .kiosk-hint { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: rgba(15, 26, 47, .9); border: 1px solid var(--line-2); padding: .4rem .9rem; border-radius: 999px; font-size: .85rem; z-index: 90; transition: opacity .6s; }
 .kiosk-hint.fade { opacity: 0; }
+.kiosk-exit { display: none; position: fixed; top: .8rem; right: .8rem; z-index: 95; background: rgba(15, 26, 47, .92); }
+body.kiosk.show-cursor .kiosk-exit { display: inline-flex; }
 .playlist-bar { position: fixed; top: 0; left: 0; height: 3px; background: var(--accent); z-index: 95; transition: width linear; }
 kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 .35rem; font-family: var(--mono); font-size: .85em; }
 

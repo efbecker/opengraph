@@ -388,6 +388,19 @@
     }, 60);
   });
 
+  // Keys pressed while a panel has focus never reach the dashboard page: forward the ones it needs.
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key === 'F11') {
+      if (e.key === 'F11') e.preventDefault();
+      post({ type: 'og:key', key: e.key });
+    }
+  });
+  var lastMove = 0;
+  window.addEventListener('mousemove', function () {
+    var now = Date.now();
+    if (now - lastMove > 300) { lastMove = now; post({ type: 'og:activity' }); }
+  });
+
   window.addEventListener('error', function (e) { showError(e.error || e.message); });
   window.addEventListener('unhandledrejection', function (e) { showError(e.reason); });
 
