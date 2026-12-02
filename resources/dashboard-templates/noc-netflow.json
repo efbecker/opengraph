@@ -1,0 +1,474 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "SVGBaseFix": true,
+        "add100Percentage": true,
+        "calcsMutation": "standard",
+        "centerAlignContent": true,
+        "codeData": "{}",
+        "css": "* {\n  font-family: Open Sans;\n}\n\n.box {\n  border: solid #555 2px;\n  border-radius: 10px;\n  padding: 10px 20px;\n}\n",
+        "dynamicData": false,
+        "dynamicFieldDisplayValues": false,
+        "dynamicHtmlGraphics": false,
+        "dynamicProps": false,
+        "html": "<style>\n  html, body { width: 100%; height: 100%; margin: 0; padding: 0; }\n  *{box-sizing:border-box;}\n  .dash-wrapper {\n    background:#0b0f17;color:#e8eef6;font-family:'Segoe UI',system-ui,sans-serif;\n    padding:16px; width:100%; height:100%;\n    display: grid; grid-template-columns: 1fr 1.3fr 1.3fr 1.2fr; gap: 16px;\n  }\n  \n  .panel {\n    background:#131a26; border:1px solid #243040; border-radius:12px; padding:20px;\n    display:flex; flex-direction:column; align-items:center; justify-content:center;\n    box-shadow:0 8px 24px rgba(0,0,0,.15); position:relative; height:100%;\n  }\n  \n  .title-card {\n    background:linear-gradient(135deg,#101827,#0c1220); align-items:flex-start; justify-content:space-between;\n  }\n  .title-card .title { font-size:18px; letter-spacing:1px; font-weight:800; line-height:1.2; }\n  .title-card .subtitle { font-size:10px; color:#8a99ad; margin-top:6px; text-transform:uppercase; letter-spacing:1px; line-height:1.4;}\n  \n  .panel-title { font-size:12px; color:#8a99ad; text-transform:uppercase; letter-spacing:1px; position:absolute; top:16px; left:20px; }\n  .panel-subtitle { font-size:11px; color:#5b697d; font-weight:700; position:absolute; top:34px; left:20px; }\n  \n  .gauge-container { position:relative; width:100%; max-width:240px; aspect-ratio: 2/1; margin-top:30px; }\n  .gauge { width:100%; height:100%; overflow:visible; }\n  .gauge path { fill:none; stroke-width:12; stroke-linecap:round; }\n  .gauge .bg { stroke:#1e293b; }\n  .gauge .fill { stroke-dasharray: 125.66; stroke-dashoffset: 125.66; transition: stroke-dashoffset 1s cubic-bezier(0.4, 0, 0.2, 1); }\n  .in-color { stroke:url(#grad-in); }\n  .out-color { stroke:url(#grad-out); }\n  \n  .gauge-val { position:absolute; bottom:0; left:0; width:100%; text-align:center; }\n  .gauge-pct { font-size:42px; font-weight:900; line-height:1; }\n  .gauge-lbl { font-size:10px; color:#8a99ad; letter-spacing:1px; margin-top:4px; font-weight:700;}\n  \n  .kpi-grid { display:grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap:12px; height:100%; }\n  .kpi-box { background:#1a2333; border:1px solid #2d3748; border-radius:10px; padding:12px 16px; display:flex; flex-direction:column; justify-content:center; position:relative; overflow:hidden;}\n  .kpi-box .lbl { font-size:10px; color:#8a99ad; text-transform:uppercase; letter-spacing:1px; margin-bottom:6px; font-weight:700;}\n  .kpi-box .val { font-size:20px; font-weight:800; white-space:nowrap; }\n  .kpi-box::before { content:''; position:absolute; left:0; top:0; bottom:0; width:4px; background:transparent;}\n  .kpi-box.box-in::before { background:#3aa0ff; }\n  .kpi-box.box-out::before { background:#a855f7; }\n  .kpi-box.box-neutral::before { background:#10b981; }\n  \n  .val-in { color:#3aa0ff; }\n  .val-out { color:#a855f7; }\n</style>\n\n<svg style=\"width:0;height:0;position:absolute;\">\n  <defs>\n    <linearGradient id=\"grad-in\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"0%\">\n      <stop offset=\"0%\" stop-color=\"#0284c7\" />\n      <stop offset=\"100%\" stop-color=\"#38bdf8\" />\n    </linearGradient>\n    <linearGradient id=\"grad-out\" x1=\"0%\" y1=\"0%\" x2=\"100%\" y2=\"0%\">\n      <stop offset=\"0%\" stop-color=\"#7e22ce\" />\n      <stop offset=\"100%\" stop-color=\"#c084fc\" />\n    </linearGradient>\n  </defs>\n</svg>\n\n<div class=\"dash-wrapper\">\n  \n  <div class=\"panel title-card\">\n    <div>\n      <div class=\"title\">🔥 NOC — KPI DE CONSUMO DO LINK</div>\n      <div class=\"subtitle\">VISÃO EXECUTIVA<br>UTILIZAÇÃO DA BANDA CONTRATADA</div>\n    </div>\n    <div style=\"width:100%\">\n      <div style=\"font-size:9px;color:#5b697d;letter-spacing:1px;margin-bottom:2px;text-transform:uppercase;\">Banda Contratada</div>\n      <div id=\"link-speed-title\" style=\"font-size:22px;font-weight:900;color:#10b981;margin-bottom:12px;\">—</div>\n      \n      <div style=\"font-size:9px;color:#5b697d;letter-spacing:1px;margin-bottom:2px;text-transform:uppercase;\">Atualização</div>\n      <div id=\"ts\" style=\"font-family:monospace;font-size:12px;font-weight:700;color:#8a99ad;\">—</div>\n    </div>\n  </div>\n\n  <div class=\"panel\">\n    <div class=\"panel-title\">Download (IN)</div>\n    <div class=\"panel-subtitle\" id=\"sub-in\">Tráfego: —</div>\n    <div class=\"gauge-container\">\n      <svg viewBox=\"0 0 100 50\" class=\"gauge\">\n        <path class=\"bg\" d=\"M 10 50 A 40 40 0 0 1 90 50\" />\n        <path class=\"fill in-color\" id=\"gauge-in-fill\" d=\"M 10 50 A 40 40 0 0 1 90 50\" />\n      </svg>\n      <div class=\"gauge-val\">\n        <div class=\"gauge-pct val-in\" id=\"pct-in\">0%</div>\n        <div class=\"gauge-lbl\">UTILIZAÇÃO</div>\n      </div>\n    </div>\n  </div>\n  \n  <div class=\"panel\">\n    <div class=\"panel-title\">Upload (OUT)</div>\n    <div class=\"panel-subtitle\" id=\"sub-out\">Tráfego: —</div>\n    <div class=\"gauge-container\">\n      <svg viewBox=\"0 0 100 50\" class=\"gauge\">\n        <path class=\"bg\" d=\"M 10 50 A 40 40 0 0 1 90 50\" />\n        <path class=\"fill out-color\" id=\"gauge-out-fill\" d=\"M 10 50 A 40 40 0 0 1 90 50\" />\n      </svg>\n      <div class=\"gauge-val\">\n        <div class=\"gauge-pct val-out\" id=\"pct-out\">0%</div>\n        <div class=\"gauge-lbl\">UTILIZAÇÃO</div>\n      </div>\n    </div>\n  </div>\n  \n  <div class=\"kpi-grid\">\n    <div class=\"kpi-box box-in\">\n      <div class=\"lbl\">Transferido (IN)</div>\n      <div class=\"val val-in\" id=\"vol-in\">—</div>\n    </div>\n    <div class=\"kpi-box box-out\">\n      <div class=\"lbl\">Transferido (OUT)</div>\n      <div class=\"val val-out\" id=\"vol-out\">—</div>\n    </div>\n    <div class=\"kpi-box box-neutral\">\n      <div class=\"lbl\">Limite do Link</div>\n      <div class=\"val\" id=\"link-speed\" style=\"color:#e2e8f0\">—</div>\n    </div>\n    <div class=\"kpi-box box-neutral\">\n      <div class=\"lbl\">Status (Link)</div>\n      <div class=\"val\" id=\"link-status\" style=\"color:#10b981\">ONLINE</div>\n    </div>\n  </div>\n\n</div>",
+        "onInit": "",
+        "onInitOnResize": false,
+        "onRender": "\nconst d = new Date();\nconst pad = n => n.toString().padStart(2, '0');\nconst tsEl = htmlNode.querySelector('#ts');\nif (tsEl) tsEl.textContent = `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;\n\nfunction formatBps(bps) {\n  if (bps >= 1000000000) return (bps / 1000000000).toFixed(2) + ' Gbps';\n  if (bps >= 1000000) return (bps / 1000000).toFixed(2) + ' Mbps';\n  if (bps >= 1000) return (bps / 1000).toFixed(2) + ' Kbps';\n  return bps.toFixed(2) + ' bps';\n}\n\nfunction formatBytes(bytes) {\n  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + ' GB';\n  if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + ' MB';\n  if (bytes >= 1024) return (bytes / 1024).toFixed(2) + ' KB';\n  return bytes.toFixed(2) + ' B';\n}\n\nfunction getLastVal(field) {\n  if (!field || !field.values) return null;\n  const len = field.values.length || 0;\n  if (len === 0) return null;\n  const buf = field.values.buffer || field.values;\n  for (let k = len - 1; k >= 0; k--) {\n    let v = typeof buf.get === 'function' ? buf.get(k) : buf[k];\n    if (v !== null && v !== undefined) return Number(v);\n  }\n  return null;\n}\n\nlet vel_in = 0, vel_out = 0, vol_in_str = '-', vol_out_str = '-', max_speed = 0;\n\nlet frames = (data && Array.isArray(data.series)) ? data.series : [];\nif (frames.length > 0) {\n  frames.forEach(frame => {\n    if (!frame || !frame.fields) return;\n    frame.fields.forEach(f => {\n      if (!f || f.type === 'time') return;\n      let itemName = '';\n      if (f.labels && f.labels.item) itemName = String(f.labels.item);\n      else if (f.name && f.name !== 'Value') itemName = String(f.name);\n      \n      if (!itemName) return;\n      \n      const val = getLastVal(f);\n      if (val === null) return;\n      \n      if (itemName.includes(\"Velocidade IN\")) vel_in = val;\n      else if (itemName.includes(\"Velocidade OUT\")) vel_out = val;\n      else if (itemName.includes(\"Volume IN\")) vol_in_str = formatBytes(val);\n      else if (itemName.includes(\"Volume OUT\")) vol_out_str = formatBytes(val);\n      else if (itemName.includes(\"Velocidade Contratada\")) max_speed = val;\n    });\n  });\n}\n\nlet max_speed_safe = max_speed > 0 ? max_speed : 80000000;\nlet in_pct = (vel_in / max_speed_safe) * 100;\nlet out_pct = (vel_out / max_speed_safe) * 100;\n\nfunction setGauge(idPrefix, pct, bpsVal) {\n    let elPct = htmlNode.querySelector('#pct-' + idPrefix);\n    let elSub = htmlNode.querySelector('#sub-' + idPrefix);\n    let elFill = htmlNode.querySelector('#gauge-' + idPrefix + '-fill');\n    \n    if(elPct) elPct.textContent = pct.toFixed(1) + '%';\n    if(elSub) elSub.textContent = 'Tráfego: ' + formatBps(bpsVal);\n    if(elFill) {\n        let p = Math.min(Math.max(pct, 0), 100);\n        let offset = 125.66 - (125.66 * p / 100);\n        elFill.style.strokeDashoffset = offset;\n    }\n}\n\nsetGauge('in', in_pct, vel_in);\nsetGauge('out', out_pct, vel_out);\n\nlet elVolIn = htmlNode.querySelector('#vol-in');\nlet elVolOut = htmlNode.querySelector('#vol-out');\nlet elLinkSpeed = htmlNode.querySelector('#link-speed');\nlet elLinkSpeedTitle = htmlNode.querySelector('#link-speed-title');\n\nif (elVolIn) elVolIn.textContent = vol_in_str;\nif (elVolOut) elVolOut.textContent = vol_out_str;\nif (elLinkSpeed) elLinkSpeed.textContent = formatBps(max_speed_safe);\nif (elLinkSpeedTitle) elLinkSpeedTitle.textContent = formatBps(max_speed_safe);\n",
+        "overflow": "visible",
+        "panelupdateOnMount": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull",
+            "last",
+            "firstNotNull",
+            "first",
+            "min",
+            "max",
+            "mean",
+            "sum",
+            "count",
+            "range",
+            "delta",
+            "step",
+            "diff",
+            "logmin",
+            "allIsZero",
+            "allIsNull",
+            "diffperc"
+          ]
+        },
+        "renderOnMount": true,
+        "rootCSS": "",
+        "useGrafanaScrollbar": true
+      },
+      "pluginVersion": "2.2.3",
+      "targets": [
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/NetFlow - Velocidade/"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "A",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        },
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/NetFlow - Volume/"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "B",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        },
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/NetFlow - Velocidade Contratada/"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "C",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        }
+      ],
+      "title": "",
+      "type": "gapit-htmlgraphics-panel"
+    },
+    {
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 3,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "bps"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/.*Velocidade IN.*/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#3aa0ff",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Download (IN)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/.*Velocidade OUT.*/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#a855f7",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Upload (OUT)"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.6.0",
+      "targets": [
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/NetFlow - Velocidade/"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "A",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        }
+      ],
+      "title": "Tráfego em Tempo Real (Analítico)",
+      "type": "timeseries"
+    }
+  ],
+  "preload": false,
+  "refresh": "10s",
+  "schemaVersion": 41,
+  "tags": [
+    "opengraph",
+    "zabbix"
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "grupo",
+        "label": "Grupo Zabbix (host group)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "options": []
+      },
+      {
+        "type": "textbox",
+        "name": "host",
+        "label": "Host(s) — nome exato ou /regex/",
+        "query": "/.*/",
+        "current": {
+          "text": "/.*/",
+          "value": "/.*/"
+        },
+        "hide": 0,
+        "options": []
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "NOC — Consumo do Link (NetFlow)",
+  "description": "KPI de consumo da banda contratada: velocidade IN/OUT, volume transferido e tráfego em tempo real (itens \"NetFlow - Velocidade/Volume\")."
+}

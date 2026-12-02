@@ -146,7 +146,7 @@ async function renderZabbix() {
     <div class="card"><table class="table">
       <thead><tr><th>Nome</th><th>Cliente</th><th>URL</th><th>Auth</th><th>Versão</th><th>Cache</th><th>Último teste</th><th></th></tr></thead>
       <tbody>${conns.length ? raw(conns.map((c) => html`<tr>
-        <td><b>${c.name}</b> ${raw(c.is_active ? '' : '<span class="pill err">inativa</span>')}</td><td>${c.tenant_name}</td>
+        <td><b>${c.name}</b> ${raw(c.is_active ? '' : '<span class="pill err">inativa</span>')}</td><td>${c.tenant_name}${raw(c.allowed_groups ? `<br><small class="muted mono" title="Restrito aos host groups">⛉ ${esc(c.allowed_groups)}</small>` : '')}</td>
         <td class="mono small">${c.url}${raw(c.verify_ssl ? '' : ' <span class="pill warn">SSL ignorado</span>')}</td>
         <td>${c.auth_type === 'token' ? 'API Token' : 'Usuário/Senha'}</td><td>${c.zabbix_version || '—'}</td><td>${c.cache_ttl_s}s</td>
         <td>${raw(c.last_test_at ? `<span class="pill ${c.last_test_ok ? 'ok' : 'err'}">${c.last_test_ok ? 'OK' : 'falhou'}</span>` : '—')}<br><small class="muted">${fmtDate(c.last_test_at)}</small></td>
@@ -193,6 +193,8 @@ function connForm(c = null) {
         <input name="secret" type="password" autocomplete="new-password" placeholder="${c ? '•••••• (mantido — preencha para trocar)' : ''}"></label>
       <label>Timeout (s) <input name="timeout_s" type="number" min="1" max="120" value="${c?.timeout_s ?? 10}"></label>
       <label>Cache TTL (s) <input name="cache_ttl_s" type="number" min="0" max="3600" value="${c?.cache_ttl_s ?? 30}"></label>
+      <label class="span-2">Restringir a host groups (opcional) <input name="allowed_groups" class="mono" value="${c?.allowed_groups || ''}" maxlength="500" placeholder="VDC_CLIENTE  ou  /^VDC_CLIENTE(_.*)?$/">
+        <span class="hint">Nome exato ou /regex/. Quando o mesmo token Zabbix atende vários clientes, todos os painéis deste cliente ficam limitados a estes grupos.</span></label>
       <label class="inline"><input type="checkbox" name="ignore_ssl" ${raw(c && !c.verify_ssl ? 'checked' : '')}> Ignorar validação SSL (certificado interno)</label>
       <label class="inline"><input type="checkbox" name="is_active" ${raw(!c || c.is_active ? 'checked' : '')}> Ativa</label>
       <div class="span-2" data-result hidden></div></form>`,

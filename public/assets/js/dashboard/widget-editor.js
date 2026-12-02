@@ -54,7 +54,18 @@ Erro: <code>{ error: 'mensagem' }</code></td></tr>
 <tr><td><code>og.sparkline(hist, w, h)</code></td><td>Gera o atributo <code>d</code> de um path SVG.</td></tr>
 <tr><td><code>og.timeAgo(unix)</code></td><td>Duração desde o timestamp.</td></tr>
 <tr><td><code>og.meta</code></td><td><code>{ range, title, widgetId }</code></td></tr>
+<tr><td><code>og.series(data)</code></td><td>Todas as séries numéricas das métricas: <code>[{ name, unit, points: [[ms, v]], last, labels }]</code></td></tr>
+<tr><td><code>og.frames(data)</code></td><td>Data frames no formato do Grafana (<code>{ refId, name, fields: [{ name, type, values, labels, config }] }</code>)</td></tr>
 </table>
+<h4>Consulta por filtro (estilo Grafana)</h4>
+<p>Tipo de métrica que replica o datasource Zabbix do Grafana: filtros de <b>grupo</b>, <b>host</b> e <b>item</b> por nome exato
+ou <code>/regex/</code> (ex.: <code>/NetFlow - Velocidade/</code>, <code>/^Interface /</code>). Modos: métricas numéricas, texto,
+problemas ativos e histórico de problemas. Entrega <code>og.data[alias] = { type: 'frames', frames: [...] }</code>.</p>
+<h4>Runtime "HTML Graphics (Grafana)"</h4>
+<p>Executa código escrito para o plugin <i>gapit-htmlgraphics-panel</i> sem alterações. O HTML/CSS fica em um shadow root e o
+<b>onRender</b> (aba JavaScript) roda a cada refresh; o <b>onInit</b> roda uma vez. Variáveis disponíveis:
+<code>htmlNode</code>, <code>data</code> (<code>data.series</code>, <code>data.timeRange</code>), <code>codeData</code> /
+<code>customProperties</code>, <code>theme</code>, <code>getTemplateSrv()</code>, <code>options</code>, além de <code>og</code> e <code>echarts</code>.</p>
 <pre>og.onUpdate((data) => {
   const cpu = data.cpu_load;
   og.$('#valor').textContent = og.formatValue(cpu?.value, cpu?.units);
@@ -86,6 +97,8 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
           <label style="flex:1">Título <input id="w-title" maxlength="200"></label>
           <label class="inline" style="margin-top:1.2rem"><input type="checkbox" id="w-showtitle"> Mostrar título</label>
           <label class="inline" style="margin-top:1.2rem"><input type="checkbox" id="w-transparent"> Fundo transparente</label>
+          <label>Runtime <select id="w-runtime" class="sm">
+            <option value="og">SDK og</option><option value="htmlgraphics">HTML Graphics (Grafana)</option></select></label>
         </div>
         <nav class="tabs" id="w-tabs">
           <button data-t="metrics" class="active">1 · Métricas Zabbix</button>
@@ -102,6 +115,7 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
         </div>
         <div class="wed-pane" data-pane="code" hidden>
           <div class="code-tabs"><button data-l="html" class="active">HTML</button><button data-l="css">CSS</button><button data-l="js">JavaScript</button>
+            <button data-l="init" class="hg-only">onInit</button><button data-l="codeData" class="hg-only">codeData</button>
             <span style="flex:1"></span><button class="btn ghost sm" id="w-apply">▶ Aplicar (Ctrl+Enter)</button></div>
           <div class="code-host" id="w-code"></div>
         </div>
@@ -120,6 +134,14 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
   titleIn.value = draft.title || '';
   $('#w-showtitle', m.el).checked = draft.options.showTitle !== false;
   $('#w-transparent', m.el).checked = !!draft.options.transparent;
+  const runtimeSel = $('#w-runtime', m.el);
+  runtimeSel.value = draft.options.runtime === 'htmlgraphics' ? 'htmlgraphics' : 'og';
+  const syncRuntime = () => {
+    const hg = runtimeSel.value === 'htmlgraphics';
+    $$('.hg-only', m.el).forEach((b) => { b.hidden = !hg; });
+    $('.code-tabs button[data-l="js"]', m.el).textContent = hg ? 'onRender' : 'JavaScript';
+  };
+  syncRuntime();
 
   // ---------------- tabs
   $$('#w-tabs button', m.el).forEach((b) => {
@@ -135,7 +157,7 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
   const host = new WidgetHost($('#w-preview', m.el), {
     onError: (msg) => { $('#w-preview-status', m.el).textContent = '⚠ ' + msg; },
   });
-  const meta = () => ({ range, title: titleIn.value, widgetId: widget.id || null });
+  const meta = () => ({ range, title: titleIn.value, widgetId: widget.id || null, runtime: runtimeSel.value, vars: draft.options.vars || {} });
   const applyCode = () => {
     $('#w-preview-status', m.el).textContent = '';
     host.setCode(draft.code, previewData || {}, meta()); // {} => templates render demo data
@@ -169,6 +191,12 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
     };
   });
   $('#w-apply', m.el).onclick = applyCode;
+  runtimeSel.onchange = () => {
+    draft.options.runtime = runtimeSel.value;
+    syncRuntime();
+    if (!['html', 'css', 'js'].includes(editors.current()) && runtimeSel.value !== 'htmlgraphics') $('.code-tabs button[data-l="html"]', m.el).click();
+    applyCode();
+  };
 
   // ---------------- metrics
   const list = $('#w-metrics', m.el);
@@ -186,7 +214,8 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
     row.innerHTML = html`
       <label>Alias <input data-f="alias" value="${metric.alias || ''}" placeholder="cpu_load" pattern="[A-Za-z_][A-Za-z0-9_]*" class="mono"></label>
       <label>Tipo <select data-f="type">
-        <option value="item">Item(ns)</option><option value="triggers">Triggers</option><option value="hosts">Hosts (disponibilidade)</option></select></label>
+        <option value="item">Item(ns)</option><option value="triggers">Triggers</option><option value="hosts">Hosts (disponibilidade)</option>
+        <option value="query">Consulta por filtro / regex (Grafana)</option></select></label>
       <label>Conexão Zabbix <select data-f="connection_id">${raw(connections.map((c) => `<option value="${c.id}">${esc(c.name)}${c.zabbix_version ? ' (' + esc(c.zabbix_version) + ')' : ''}</option>`).join(''))}</select></label>
       <button class="btn danger sm" data-rm title="Remover">✕</button>
       <div class="full cascade">
@@ -199,6 +228,16 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
         <label>Item(ns) <input data-f="item-filter" placeholder="filtrar por nome ou chave…" class="sm" style="width:100%">
           <select data-f="items" multiple size="6"></select></label>
       </div>
+      <div class="full query-field">
+        <div class="cascade">
+          <label>Modo <select data-f="mode"><option value="metrics">Métricas numéricas</option><option value="text">Itens de texto</option>
+            <option value="problems">Problemas ativos</option><option value="problems_history">Histórico de problemas (período)</option></select></label>
+          <label>Grupo <input data-f="group_filter" class="mono" placeholder="VDC_CLIENTE ou /regex/"></label>
+          <label>Host <input data-f="host_filter" class="mono" placeholder="/.*/"></label>
+        </div>
+        <label class="qi-item">Item <input data-f="item_filter" class="mono" placeholder="/NetFlow - Velocidade/" style="width:100%"></label>
+        <p class="hint">Nome exato ou <code>/regex/</code>; vazio ou <code>*</code> = todos. Retorna data frames do Grafana em <code>og.data[alias].frames</code>.</p>
+      </div>
       <div class="full triggers-field"><label>Trigger(s) específicas (opcional) <select data-f="triggers" multiple size="5"></select></label></div>
       <div class="full summary"></div>`;
     const q = (f) => row.querySelector(`[data-f="${f}"]`);
@@ -208,10 +247,14 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
 
     const syncType = () => {
       const t = metric.type;
+      const problems = t === 'query' && String(metric.mode || '').startsWith('problems');
       row.querySelector('.items-field').hidden = t !== 'item';
       row.querySelector('.triggers-field').hidden = t !== 'triggers';
-      row.querySelector('.sev-field').hidden = t === 'item';
-      q('host').closest('label').hidden = t === 'hosts';
+      row.querySelector('.query-field').hidden = t !== 'query';
+      row.querySelector('.qi-item').hidden = problems;
+      q('group').closest('label').hidden = t === 'query';
+      row.querySelector('.sev-field').hidden = t === 'item' || (t === 'query' && !problems);
+      q('host').closest('label').hidden = t === 'hosts' || t === 'query';
     };
     const summary = () => {
       const s = row.querySelector('.summary');
@@ -263,6 +306,7 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
       } catch (e) { toast(e.message, 'err'); }
     }
     const refreshCascade = async () => {
+      if (metric.type === 'query') return;
       await loadGroups();
       if (metric.type !== 'hosts') await loadHosts();
       if (metric.type === 'item') await loadItems();
@@ -291,6 +335,13 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
       if (metric.type === 'triggers') loadTriggers();
     };
     q('min_severity').onchange = (e) => { metric.min_severity = Number(e.target.value); };
+    metric.mode = metric.mode || 'metrics';
+    q('mode').value = metric.mode;
+    ['group_filter', 'host_filter', 'item_filter'].forEach((f) => {
+      q(f).value = metric[f] || '';
+      q(f).oninput = (e) => { metric[f] = e.target.value.trim(); };
+    });
+    q('mode').onchange = (e) => { metric.mode = e.target.value; syncType(); };
     q('item-filter').oninput = renderItems;
     q('items').onchange = (e) => {
       metric.itemid = [...e.target.selectedOptions].map((o) => o.value);
@@ -328,10 +379,13 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
       if (!mt.connection_id) return toast(`Selecione a conexão Zabbix de "${mt.alias}"`, 'err');
       if (mt.type === 'item' && !(mt.itemid || []).length) return toast(`Selecione ao menos um item para "${mt.alias}"`, 'err');
       if (mt.type === 'hosts' && !(mt.groupids || []).length && !(mt.hostids || []).length) return toast(`Selecione um Host Group para "${mt.alias}"`, 'err');
+      if (mt.type === 'query' && !mt.group_filter && !mt.host_filter) return toast(`Informe o filtro de grupo ou de host de "${mt.alias}"`, 'err');
+      if (mt.type === 'query' && ['metrics', 'text'].includes(mt.mode || 'metrics') && !mt.item_filter) return toast(`Informe o filtro de item de "${mt.alias}"`, 'err');
     }
     draft.title = titleIn.value.trim() || 'Painel';
     draft.options.showTitle = $('#w-showtitle', m.el).checked;
     draft.options.transparent = $('#w-transparent', m.el).checked;
+    draft.options.runtime = runtimeSel.value;
     draft.code = editors.values();
     try {
       await onSave(draft);
@@ -347,7 +401,7 @@ export async function openWidgetEditor({ dashboard, widget, range, onSave }) {
 /** Creates 3 editors (HTML/CSS/JS) — CodeMirror 6 when available, textarea fallback. */
 async function createEditors(hostEl, code, onChange, onRun) {
   const cm = await loadCodeMirror();
-  const langs = ['html', 'css', 'js'];
+  const langs = ['html', 'css', 'js', 'init', 'codeData'];
   const panes = {};
   const views = {};
   const changeHandlers = [];
@@ -391,6 +445,7 @@ async function createEditors(hostEl, code, onChange, onRun) {
   return {
     show(lang) { current = lang; langs.forEach((l) => { panes[l].hidden = l !== lang; }); views[lang].focus?.(); },
     focus() { views[current].focus?.(); },
+    current: () => current,
     values: () => ({ ...values }),
     onChange: (h) => changeHandlers.push(h),
   };

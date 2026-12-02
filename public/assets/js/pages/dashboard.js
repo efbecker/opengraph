@@ -7,6 +7,8 @@ import { openWidgetEditor, pickTemplate } from '../dashboard/widget-editor.js';
 
 initShell();
 
+// Company name from the server-rendered <title> ("Dashboard · Empresa"), so branding applies here too.
+const BRAND = document.title.includes(' · ') ? document.title.split(' · ').pop() : 'OpenGraph';
 const REFRESH_MS = { '5s': 5e3, '10s': 1e4, '30s': 3e4, '1m': 6e4, '5m': 3e5, off: 0 };
 const params = new URLSearchParams(location.search);
 const gridEl = $('#grid');
@@ -57,6 +59,10 @@ function panelElement(w) {
   return item;
 }
 
+function widgetMeta(w) {
+  return { range, title: w.title, widgetId: w.id, runtime: w.options?.runtime || 'og', vars: w.options?.vars || {} };
+}
+
 function mountWidget(w) {
   const item = panelElement(w);
   gridEl.appendChild(item);
@@ -65,7 +71,7 @@ function mountWidget(w) {
   const host = new WidgetHost(item.querySelector('.og-panel-body'), {
     onError: (msg) => { badge.hidden = false; badge.title = msg; },
   });
-  host.setCode(w.code, null, { range, title: w.title, widgetId: w.id });
+  host.setCode(w.code, null, widgetMeta(w));
   hosts.set(w.id, { host, item, badge });
 }
 
@@ -93,10 +99,10 @@ async function fetchData() {
     const r = await post(`/api/dashboards/${dashboardId}/data`, { range }, { signal: inflight.signal });
     for (const [id, h] of hosts) {
       const data = r.widgets[id] || {};
-      const errs = Object.entries(data).filter(([, v]) => v && v.error).map(([k, v]) => `${k}: ${v.error}`);
+      const errs = Object.entries(data).flatMap(([k, v]) => (v && v.error ? [`${k}: ${v.error}`] : (v?.warnings || []).map((w) => `${k}: ${w}`)));
       h.badge.hidden = !errs.length;
       h.badge.title = errs.join('\n');
-      h.host.update(data, { range, title: widgets.find((w) => w.id === id)?.title, widgetId: id });
+      h.host.update(data, widgetMeta(widgets.find((w) => w.id === id) || { id }));
     }
     dot.className = 'live-dot' + (REFRESH_MS[refresh] ? ' on' : '');
     $('#last-update').textContent = 'atualizado ' + new Date().toLocaleTimeString('pt-BR');
@@ -205,7 +211,7 @@ async function editWidget(id) {
       const head = h.item.querySelector('.og-panel-head');
       head.toggleAttribute('data-notitle', w.options.showTitle === false);
       head.hidden = w.options.showTitle === false && !editing;
-      h.host.setCode(w.code, null, { range, title: w.title, widgetId: id });
+      h.host.setCode(w.code, null, widgetMeta(w));
       toast('Painel salvo.', 'ok');
       fetchData();
     },
@@ -266,7 +272,7 @@ function openSettings() {
     try {
       await saveLayout(true);
       $('#dash-title').textContent = dash.title;
-      document.title = dash.title + ' · OpenGraph';
+      document.title = `${dash.title} · ${BRAND}`;
       grid.cellHeight(dash.settings.cellHeight);
       toast('Configurações salvas.', 'ok');
       m.close();
@@ -367,6 +373,11 @@ async function boot() {
   }
 
   syncUrl();
+  try {
+    const warns = JSON.parse(sessionStorage.getItem('og-import-warnings') || '[]');
+    sessionStorage.removeItem('og-import-warnings');
+    warns.slice(0, 6).forEach((w) => toast(w, 'warn', 10000));
+  } catch { /* ignore */ }
   await fetchData();
   schedule();
   if (params.get('kiosk') === '1' || params.get('playlist')) {

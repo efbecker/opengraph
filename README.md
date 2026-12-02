@@ -161,6 +161,28 @@ og.getSeverityColor(p)  og.getSeverityName(p)  og.sparkline(hist, w, h)  og.time
 
 **Templates de 1 clique** (`public/assets/js/dashboard/templates.js`): KPI Card Glassmorphism com sparkline SVG · Gauge circular animado (CPU/Mem/Disco) · Monitor de tráfego (bps/Mbps/Gbps, ECharts) · Matriz de disponibilidade de hosts · Triggers/incidentes por severidade. Todos mostram dados de demonstração até as métricas serem vinculadas.
 
+### Modelos prontos e importação do Grafana
+
+**+ Novo dashboard** oferece, além do dashboard em branco, três modelos derivados dos painéis *HTML Graphics* usados no Grafana (`resources/dashboard-templates/`, JSON do Grafana que também importa no próprio Grafana):
+
+| Modelo | Consultas Zabbix | Variáveis pedidas |
+|---|---|---|
+| **NOC — Consumo do Link (NetFlow)** | itens `/NetFlow - Velocidade/`, `/NetFlow - Volume/`, `/NetFlow - Velocidade Contratada/` + gráfico de tráfego | grupo, host(s) |
+| **KPI Firewall Fortinet** | `/^Interface /`, `/^VPN IPsec: /`, `/^BGP Peer: /`, `/^VPN SSL: /`, `/^IPS: /` (template "Fortigate Master API") | grupo, host do FortiGate |
+| **Central de Alertas** | problemas ativos + histórico de eventos do período | grupo |
+
+**Importar JSON** aceita também dashboards exportados do **Grafana** (datasource *alexanderzobnin-zabbix-datasource*):
+
+- **gapit-htmlgraphics-panel** roda sem alterações no runtime *HTML Graphics (Grafana)*: HTML/CSS em um shadow root (`htmlNode`), `onRender` a cada refresh, `onInit` uma vez, `data.series[].fields[]` (frames com `labels.item`, `config.displayNameFromDS`, `values`), `data.timeRange`, `codeData`/`customProperties`, `theme`, `getTemplateSrv()`.
+- **Time series/Graph**, **Stat/Gauge** e **Text** viram painéis equivalentes (ECharts); outros tipos entram como painel vazio com as métricas mantidas.
+- Cada *target* vira uma métrica do tipo **Consulta por filtro (Grafana)**: filtros de grupo/host/item por nome exato ou `/regex/` (flags `i`, `m`, `s`), modos *métricas*, *texto*, *problemas ativos* e *histórico de problemas*. Funções do Grafana (`setAlias`, `groupBy`…) são ignoradas com aviso.
+- Variáveis do dashboard (`$host`, `${grupo}`, `[[var]]`) são preenchidas no formulário de importação; *All* vira `/.*/`.
+- A grade de 24 colunas do Grafana é convertida para 12 colunas mantendo as alturas (célula de 38 px).
+
+### Isolamento por cliente
+
+Dashboards pertencem a um cliente: *NOC Viewer* e *Client Admin* só listam, abrem e consultam dados dos seus clientes (o backend valida o cliente em toda rota de dashboard, painel e dados, e cada métrica só pode usar conexões Zabbix do mesmo cliente). Quando vários clientes compartilham o mesmo token Zabbix, preencha **Restringir a host groups** na integração (nome exato ou `/regex/`, ex.: `/^VDC_CLIENTE/`): toda chamada feita por aquela conexão (editor, painéis, histórico) fica limitada a esses grupos.
+
 ## 6. API REST (resumo)
 
 | Método | Rota | Perfil |
@@ -171,7 +193,8 @@ og.getSeverityColor(p)  og.getSeverityName(p)  og.sparkline(hist, w, h)  og.time
 | GET/PUT, POST | `/api/smtp`, `/api/smtp/test` | Super Admin |
 | GET/POST/PUT/DELETE | `/api/zabbix/connections[/{id}]`, POST `/test` | Super Admin (GET: nomes para editores) |
 | POST | `/api/zabbix/query` (metadados), `/api/zabbix/preview` | Super/Client Admin |
-| GET/POST/PUT/DELETE | `/api/dashboards[/{id}]`, `/export`, `/import`, POST `/{id}/data` | conforme tenant |
+| GET/POST/PUT/DELETE | `/api/dashboards[/{id}]`, `/export`, `/import` (OpenGraph, Grafana ou `template`), POST `/{id}/data` | conforme tenant |
+| GET, POST | `/api/dashboard-templates`, `/api/dashboards/grafana-variables` | Super/Client Admin |
 | POST/PUT/DELETE | `/api/dashboards/{id}/widgets`, `/api/widgets/{id}` | Super/Client Admin |
 | GET | `/api/audit` | Super/Client Admin |
 

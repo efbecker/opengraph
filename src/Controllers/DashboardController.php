@@ -9,6 +9,8 @@ use OpenGraph\Core\HttpException;
 use OpenGraph\Core\Request;
 use OpenGraph\Core\Response;
 use OpenGraph\Core\Session;
+use OpenGraph\Dashboard\DashboardTemplates;
+use OpenGraph\Dashboard\GrafanaImporter;
 use OpenGraph\Zabbix\ZabbixService;
 
 final class DashboardController extends Controller
@@ -99,7 +101,31 @@ final class DashboardController extends Controller
                 throw new HttpException(422, "Alias duplicado: $alias.");
             }
             $seen[$alias] = true;
-            $type = in_array($m['type'] ?? 'item', ['item', 'triggers', 'hosts'], true) ? ($m['type'] ?? 'item') : 'item';
+            $type = in_array($m['type'] ?? 'item', ['item', 'triggers', 'hosts', 'query'], true) ? ($m['type'] ?? 'item') : 'item';
+            if ($type === 'query') {
+                $mode = in_array($m['mode'] ?? '', ZabbixService::QUERY_MODES, true) ? $m['mode'] : 'metrics';
+                foreach (['group_filter', 'host_filter', 'item_filter'] as $f) {
+                    ZabbixService::filterMatcher($text($m[$f] ?? '', 500)); // validates regexes
+                }
+                $ref = preg_replace('/[^A-Za-z0-9_]/', '', (string) ($m['ref_id'] ?? '')) ?: $alias;
+                $out[] = array_filter([
+                    'alias' => $alias,
+                    'type' => 'query',
+                    'connection_id' => (int) ($m['connection_id'] ?? 0),
+                    'mode' => $mode,
+                    'ref_id' => mb_substr($ref, 0, 32),
+                    'group_filter' => $text($m['group_filter'] ?? '', 500),
+                    'host_filter' => $text($m['host_filter'] ?? '', 500),
+                    'item_filter' => $text($m['item_filter'] ?? '', 500),
+                    'min_severity' => isset($m['min_severity']) ? max(0, min(5, (int) $m['min_severity'])) : null,
+                    'acknowledged' => isset($m['acknowledged']) ? max(0, min(2, (int) $m['acknowledged'])) : null,
+                    'limit' => isset($m['limit']) ? max(1, min(5000, (int) $m['limit'])) : null,
+                    'show_disabled' => !empty($m['show_disabled']) ? true : null,
+                    'hosts_in_maintenance' => !empty($m['hosts_in_maintenance']) ? true : null,
+                    'label' => $text($m['label'] ?? ''),
+                ], fn ($v) => $v !== null && $v !== '' && $v !== []);
+                continue;
+            }
             $out[] = array_filter([
                 'alias' => $alias,
                 'type' => $type,
@@ -135,12 +161,15 @@ final class DashboardController extends Controller
     {
         $c = is_array($c) ? $c : [];
         $out = [];
-        foreach (['html', 'css', 'js'] as $k) {
+        // html/css/js for every panel; init (onInit) and codeData only for the HTML Graphics runtime.
+        foreach (['html', 'css', 'js', 'init', 'codeData'] as $k) {
             $v = is_string($c[$k] ?? null) ? $c[$k] : '';
             if (strlen($v) > self::MAX_CODE) {
                 throw new HttpException(413, "Código $k excede 256 KiB.");
             }
-            $out[$k] = $v;
+            if ($v !== '' || in_array($k, ['html', 'css', 'js'], true)) {
+                $out[$k] = $v;
+            }
         }
         return $out;
     }
@@ -148,11 +177,20 @@ final class DashboardController extends Controller
     private static function options(mixed $o): array
     {
         $o = is_array($o) ? $o : [];
-        return [
+        $vars = [];
+        foreach (array_slice(is_array($o['vars'] ?? null) ? $o['vars'] : [], 0, 30, true) as $k => $v) {
+            if (is_string($k) && preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $k) && is_scalar($v)) {
+                $vars[$k] = mb_substr((string) $v, 0, 500);
+            }
+        }
+        return array_filter([
             'template' => preg_replace('/[^a-z0-9\-]/', '', (string) ($o['template'] ?? '')),
             'showTitle' => (bool) ($o['showTitle'] ?? true),
             'transparent' => (bool) ($o['transparent'] ?? false),
-        ];
+            // 'og' (default SDK) or 'htmlgraphics' (Grafana HTML Graphics compatible: htmlNode, data.series, codeData)
+            'runtime' => ($o['runtime'] ?? '') === 'htmlgraphics' ? 'htmlgraphics' : 'og',
+            'vars' => $vars ?: null,
+        ], fn ($v) => $v !== null);
     }
 
     private function widgetRow(array $w): array
@@ -402,22 +440,51 @@ final class DashboardController extends Controller
         Session::verifyCsrf($req);
         $tenantId = $this->int($req, 'tenant_id');
         Auth::requireTenantEditor($u, $tenantId);
-        $data = $req->input('data');
-        if (!is_array($data) || ($data['format'] ?? '') !== 'opengraph-dashboard' || !is_array($data['dashboard'] ?? null)) {
-            throw new HttpException(422, 'Arquivo inválido: esperado JSON exportado pelo OpenGraph.');
-        }
+        $template = (string) $req->input('template', '');
+        $data = $template !== '' ? DashboardTemplates::load($template) : $req->input('data');
         $conns = [];
-        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t', ['t' => $tenantId]) as $c) {
+        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t ORDER BY id', ['t' => $tenantId]) as $c) {
             $conns[mb_strtolower($c['name'])] = (int) $c['id'];
         }
         $warnings = [];
-        $result = $this->db()->transaction(function ($db) use ($data, $tenantId, $u, $conns, &$warnings) {
+        $source = 'opengraph';
+
+        if (GrafanaImporter::isGrafana($data)) {
+            $source = $template !== '' ? 'template:' . $template : 'grafana';
+            $connId = (int) $req->input('connection_id', 0) ?: (reset($conns) ?: 0);
+            if (!$connId || !in_array($connId, $conns, true)) {
+                throw new HttpException(422, 'Selecione uma conexão Zabbix deste cliente (cadastre uma em Administração → Integrações Zabbix).');
+            }
+            $vars = $req->input('variables', []);
+            $vars = is_array($vars) ? $vars : [];
+            if ($template !== '') {
+                foreach (GrafanaImporter::variables($data) as $v) {
+                    if (trim((string) ($vars[$v['name']] ?? $v['value'])) === '') {
+                        throw new HttpException(422, 'Preencha: ' . $v['label'] . '.', ['field' => $v['name']]);
+                    }
+                }
+            }
+            $importer = new GrafanaImporter();
+            $data = $importer->convert($data, $connId, $vars);
+            $warnings = $importer->warnings;
+            $title = trim((string) $req->input('title', ''));
+            if ($title !== '') {
+                $data['dashboard']['title'] = mb_substr($title, 0, 190);
+            }
+            $suffix = '';
+        } elseif (!is_array($data) || ($data['format'] ?? '') !== 'opengraph-dashboard' || !is_array($data['dashboard'] ?? null)) {
+            throw new HttpException(422, 'Arquivo inválido: esperado JSON exportado pelo OpenGraph ou um dashboard do Grafana.');
+        } else {
+            $suffix = ' (importado)';
+        }
+
+        $result = $this->db()->transaction(function ($db) use ($data, $tenantId, $u, $conns, $suffix, &$warnings) {
             $title = mb_substr(trim((string) ($data['dashboard']['title'] ?? 'Importado')), 0, 190) ?: 'Importado';
             $row = $db->one(
                 'INSERT INTO dashboards (tenant_id, title, description, settings, created_by, updated_by)
                  VALUES (:t, :ti, :de, CAST(:s AS jsonb), :u, :u) RETURNING id, uid',
                 [
-                    't' => $tenantId, 'ti' => $title . ' (importado)', 'de' => mb_substr((string) ($data['dashboard']['description'] ?? ''), 0, 2000),
+                    't' => $tenantId, 'ti' => $title . $suffix, 'de' => mb_substr((string) ($data['dashboard']['description'] ?? ''), 0, 2000),
                     's' => json_encode($this->settings($data['dashboard']['settings'] ?? [])), 'u' => (int) $u['id'],
                 ]
             );
@@ -455,7 +522,26 @@ final class DashboardController extends Controller
             }
             return $row;
         });
-        Audit::log($req, (int) $u['id'], 'dashboard.import', 'dashboard', $result['id'], ['warnings' => count($warnings)], $tenantId);
-        Response::json(['ok' => true, 'id' => (int) $result['id'], 'uid' => $result['uid'], 'warnings' => $warnings]);
+        Audit::log($req, (int) $u['id'], 'dashboard.import', 'dashboard', $result['id'], ['source' => $source, 'warnings' => count($warnings)], $tenantId);
+        Response::json(['ok' => true, 'id' => (int) $result['id'], 'uid' => $result['uid'], 'warnings' => array_values(array_unique($warnings))]);
+    }
+
+    /** GET /api/dashboard-templates: built-in dashboards (Grafana JSON) and the variables they ask for. */
+    public function templates(Request $req): void
+    {
+        $u = Auth::requireRole($req, 'super_admin', 'client_admin');
+        Response::json(['templates' => DashboardTemplates::all()]);
+    }
+
+    /** POST /api/dashboards/grafana-variables {data}: variables of an uploaded Grafana JSON (import form). */
+    public function grafanaVariables(Request $req): void
+    {
+        Auth::requireRole($req, 'super_admin', 'client_admin');
+        Session::verifyCsrf($req);
+        $data = $req->input('data');
+        if (!GrafanaImporter::isGrafana($data)) {
+            Response::json(['grafana' => false, 'variables' => []]);
+        }
+        Response::json(['grafana' => true, 'variables' => GrafanaImporter::variables($data)]);
     }
 }

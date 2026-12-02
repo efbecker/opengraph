@@ -30,7 +30,7 @@ final class ZabbixController extends Controller
         }
         $rows = $this->db()->all(
             'SELECT z.id, z.tenant_id, t.name AS tenant_name, z.name, z.url, z.auth_type, z.username, z.verify_ssl,
-                    z.timeout_s, z.cache_ttl_s, z.is_active, z.zabbix_version, z.last_test_at, z.last_test_ok, z.updated_at
+                    z.timeout_s, z.cache_ttl_s, z.is_active, z.allowed_groups, z.zabbix_version, z.last_test_at, z.last_test_ok, z.updated_at
                FROM zabbix_connections z JOIN tenants t ON t.id = z.tenant_id
               ORDER BY t.name, z.name'
         );
@@ -71,7 +71,11 @@ final class ZabbixController extends Controller
             'timeout_s' => $this->int($req, 'timeout_s', 10, 1, 120),
             'cache_ttl_s' => $this->int($req, 'cache_ttl_s', 30, 0, 3600),
             'is_active' => $this->bool($req, 'is_active', true),
+            'allowed_groups' => $this->str($req, 'allowed_groups', 500, false) ?: null,
         ];
+        if ($c['allowed_groups'] !== null) {
+            ZabbixService::filterMatcher($c['allowed_groups']); // validates /regex/
+        }
         if ($secret !== '') {
             $c['secret'] = $secret;
         } elseif ($existing) {
@@ -93,20 +97,21 @@ final class ZabbixController extends Controller
         $params = [
             't' => $c['tenant_id'], 'n' => $c['name'], 'u' => $c['url'], 'a' => $c['auth_type'], 'us' => $c['username'],
             's' => $secretEnc, 'v' => $c['verify_ssl'], 'to' => $c['timeout_s'], 'ttl' => $c['cache_ttl_s'], 'act' => $c['is_active'],
+            'ag' => $c['allowed_groups'],
         ];
         try {
             if ($existing) {
                 $this->db()->run(
                     'UPDATE zabbix_connections SET tenant_id = :t, name = :n, url = :u, auth_type = :a, username = :us, secret_enc = :s,
-                            verify_ssl = :v, timeout_s = :to, cache_ttl_s = :ttl, is_active = :act, zabbix_version = NULL WHERE id = :id',
+                            verify_ssl = :v, timeout_s = :to, cache_ttl_s = :ttl, is_active = :act, allowed_groups = :ag, zabbix_version = NULL WHERE id = :id',
                     $params + ['id' => $existing['id']]
                 );
                 $id = (int) $existing['id'];
                 $this->db()->run('DELETE FROM zabbix_cache WHERE connection_id = :id', ['id' => $id]);
             } else {
                 $id = (int) $this->db()->scalar(
-                    'INSERT INTO zabbix_connections (tenant_id, name, url, auth_type, username, secret_enc, verify_ssl, timeout_s, cache_ttl_s, is_active)
-                     VALUES (:t, :n, :u, :a, :us, :s, :v, :to, :ttl, :act) RETURNING id',
+                    'INSERT INTO zabbix_connections (tenant_id, name, url, auth_type, username, secret_enc, verify_ssl, timeout_s, cache_ttl_s, is_active, allowed_groups)
+                     VALUES (:t, :n, :u, :a, :us, :s, :v, :to, :ttl, :act, :ag) RETURNING id',
                     $params
                 );
             }

@@ -1,0 +1,392 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Links, túneis IPsec, BGP, VPN SSL e IPS do FortiGate (template Zabbix \"Fortigate Master API\").",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "alexanderzobnin-zabbix-datasource"
+      },
+      "description": "NOC FortiGate: links WAN/MPLS, VPN IPsec, peers BGP, usuários SSL VPN e Top 5 IPS (Template Fortigate Master API).",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 28,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "SVGBaseFix": true,
+        "add100Percentage": false,
+        "calcsMutation": "standard",
+        "centerAlignContent": true,
+        "codeData": "{\n  \"cliente\": \"\",\n  \"ipsThreshold\": 1000\n}",
+        "countRows": false,
+        "css": "/* KPI Firewall Fortinet · Template Fortigate Master API */\n.fg, .fg * { box-sizing: border-box; }\n\n.fg {\n  --bg: #0a0f17;\n  --bg-2: #0e1622;\n  --surface: rgba(255, 255, 255, 0.035);\n  --surface-2: rgba(255, 255, 255, 0.06);\n  --line: rgba(255, 255, 255, 0.08);\n  --line-2: rgba(255, 255, 255, 0.14);\n  --text: #edf2f7;\n  --muted: #8b9aad;\n  --faint: #5b6879;\n  --accent: #ff6b57;\n  --in: #38bdf8;\n  --out: #a78bfa;\n  --ok: #34d399;\n  --warn: #f5b544;\n  --crit: #f43f5e;\n  --nd: #6b7787;\n  --state: var(--nd);\n  position: absolute; inset: 0;\n  overflow: hidden;\n  background: var(--bg);\n  color: var(--text);\n  font-family: Inter, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n  font-feature-settings: \"tnum\" 1, \"cv11\" 1;\n  -webkit-font-smoothing: antialiased;\n}\n.fg.ok { --state: var(--ok); }\n.fg.warn { --state: var(--warn); }\n.fg.crit { --state: var(--crit); }\n\n.fg-board {\n  position: absolute; left: 0; top: 0;\n  width: var(--bw, 1920px); height: var(--bh, 1080px);\n  padding: 24px 28px 16px;\n  transform: scale(var(--s, 1));\n  transform-origin: 0 0;\n  display: flex; flex-direction: column; gap: 18px;\n  background:\n    radial-gradient(1200px 520px at 10% -12%, rgba(255, 107, 87, 0.10), transparent 60%),\n    radial-gradient(900px 500px at 100% 0%, rgba(56, 189, 248, 0.07), transparent 60%),\n    linear-gradient(180deg, var(--bg-2) 0%, var(--bg) 100%);\n}\n\n/* Header */\n.fg-header { flex: 0 0 auto; display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }\n.fg-eyebrow { font-size: 16px; font-weight: 600; letter-spacing: 2.6px; text-transform: uppercase; color: var(--accent); }\n.fg-brand h1 { margin: 8px 0 0; font-size: 46px; line-height: 1.05; font-weight: 300; letter-spacing: -1px; white-space: nowrap; }\n.fg-brand h1 span { font-weight: 800; letter-spacing: 0; margin-left: 10px; }\n.fg-header-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; min-width: 0; }\n.fg-pill { display: inline-flex; align-items: center; gap: 12px; padding: 10px 22px 10px 18px; border-radius: 999px; font-size: 20px; font-weight: 700; color: var(--state); background: color-mix(in srgb, var(--state) 12%, transparent); border: 1px solid color-mix(in srgb, var(--state) 45%, transparent); }\n.fg-pill i { width: 12px; height: 12px; border-radius: 50%; background: var(--state); box-shadow: 0 0 0 5px color-mix(in srgb, var(--state) 22%, transparent); }\n.fg.crit .fg-pill i, .fg.warn .fg-pill i { animation: fg-pulse 2s ease-in-out infinite; }\n.fg-updated { font-size: 15px; color: var(--muted); white-space: nowrap; max-width: 900px; overflow: hidden; text-overflow: ellipsis; }\n.fg-updated b { color: var(--text); font-weight: 600; }\n\n/* Cards */\n.fg-card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; min-width: 0; min-height: 0; }\n.fg-label { font-size: 14px; font-weight: 600; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }\n\n/* KPIs */\n.fg-kpis { flex: 0 0 122px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; }\n.fg-kpi { --k: var(--nd); position: relative; overflow: hidden; padding: 18px 22px; display: flex; flex-direction: column; justify-content: space-between; }\n.fg-kpi::before { content: \"\"; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--k); }\n.fg-kpi.ok { --k: var(--ok); } .fg-kpi.warn { --k: var(--warn); } .fg-kpi.crit { --k: var(--crit); } .fg-kpi.info { --k: var(--in); }\n.fg-kpi-val { font-size: 36px; font-weight: 700; letter-spacing: -0.8px; line-height: 1; white-space: nowrap; }\n.fg-kpi-val small { font-size: 22px; font-weight: 500; color: var(--faint); letter-spacing: 0; }\n.fg-kpi-sub { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.fg-kpi-sub b { color: var(--text); font-weight: 600; }\n.fg-kpi-sub .c { color: var(--crit); font-weight: 600; }\n.fg-kpi-sub .w { color: var(--warn); font-weight: 600; }\n\n/* Middle row */\n.fg-mid { flex: 0 0 var(--midh, 324px); display: grid; grid-template-columns: minmax(0, 1fr) 640px; gap: 20px; }\n.fg-sec { display: flex; flex-direction: column; padding: 18px 22px 18px; overflow: hidden; }\n.fg-sec-head { flex: 0 0 auto; display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 14px; }\n.fg-sec-head h2 { margin: 0; font-size: 20px; font-weight: 700; white-space: nowrap; }\n.fg-sec-head h2 em { font-style: normal; font-weight: 500; color: var(--faint); margin-left: 8px; font-size: 16px; }\n.fg-sec-head .r { font-size: 14px; color: var(--muted); white-space: nowrap; }\n.fg-sec-head .r b { color: var(--text); }\n.fg-scroll.more { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 36px), transparent); }\n.fg-more { flex: 0 0 auto; margin-top: 6px; font-size: 13px; color: var(--muted); text-align: center; }\n.fg-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.15) transparent; padding-right: 2px; }\n.fg-scroll::-webkit-scrollbar { width: 6px; } .fg-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 6px; }\n\n/* Interfaces */\n.fg-ifs { display: grid; gap: 14px; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-auto-rows: 129px; }\n.fg-if { --c: var(--nd); position: relative; overflow: hidden; padding: 14px 18px 0; background: rgba(255,255,255,.025); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; }\n.fg-if::before { content: \"\"; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c); }\n.fg-if.down { background: rgba(244, 63, 94, 0.07); border-color: rgba(244, 63, 94, 0.35); }\n.fg-if-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }\n.fg-if-name { font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.fg-if-id { margin-top: 2px; font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.fg-if-rates { display: flex; gap: 18px; margin-top: 8px; font-size: 17px; font-weight: 700; white-space: nowrap; }\n.fg-if-rates .in { color: var(--in); } .fg-if-rates .out { color: var(--out); }\n.fg-if-rates small { font-size: 12px; font-weight: 600; color: var(--faint); margin-right: 5px; letter-spacing: .8px; }\n.fg-if-spark { flex: 1; min-height: 0; margin: 4px -18px 0 -14px; }\n\n.fg-tag { --c: var(--nd); flex: 0 0 auto; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; white-space: nowrap; color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); }\n\n/* Trend */\n.fg-trend { padding: 18px 22px 12px; display: flex; flex-direction: column; overflow: hidden; }\n.fg-trend-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }\n.fg-trend-period { margin-top: 5px; font-size: 13px; color: var(--faint); }\n.fg-avail { text-align: right; }\n.fg-avail b { display: block; font-size: 28px; font-weight: 700; line-height: 1; }\n.fg-avail span { font-size: 13px; color: var(--muted); }\n.fg-trend-legend { display: flex; gap: 22px; margin-top: 10px; font-size: 14px; color: var(--muted); white-space: nowrap; }\n.fg-trend-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }\n.fg-trend-legend b { color: var(--text); font-weight: 600; margin-left: 4px; }\n.fg-trend-chart { flex: 1; min-height: 0; margin-top: 6px; }\n\n/* Bottom row */\n.fg-bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--bcols, 1.3fr 1fr 1fr 1.2fr); gap: 20px; }\n.fg-list2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; }\n\n\n.fg-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); min-width: 0; }\n.fg-row:last-child { border-bottom: 0; }\n.fg-dot { --c: var(--nd); flex: 0 0 10px; width: 10px; height: 10px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 18%, transparent); }\n.fg-dot.crit, .fg-dot.warn { animation: fg-pulse 1.8s ease-in-out infinite; }\n.fg-row-main { flex: 1; min-width: 0; }\n.fg-row-name { font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.fg-row-sub { margin-top: 2px; font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.fg-row-side { flex: 0 0 auto; text-align: right; font-size: 14px; white-space: nowrap; }\n.fg-row-side .in { color: var(--in); font-weight: 600; } .fg-row-side .out { color: var(--out); font-weight: 600; }\n.fg-row-side b { font-size: 17px; font-weight: 700; }\n.fg-row-side small { display: block; margin-top: 2px; font-size: 12px; color: var(--faint); }\n.fg-row.down { background: linear-gradient(90deg, rgba(244,63,94,.09), transparent 70%); border-radius: 8px; }\n.mono { font-family: \"JetBrains Mono\", \"SF Mono\", Consolas, monospace; font-size: .94em; }\n\n/* IPS */\n.fg-ips { display: flex; flex-direction: column; gap: 8px; }\n.fg-ips-item { min-width: 0; }\n.fg-ips-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }\n.fg-ips-rank { flex: 0 0 auto; font-size: 13px; font-weight: 700; color: var(--faint); width: 18px; }\n.fg-ips-name { flex: 1; min-width: 0; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.fg-ips-count { flex: 0 0 auto; font-size: 17px; font-weight: 700; }\n.fg-ips-bar { position: relative; margin: 7px 0 0 28px; height: 8px; border-radius: 999px; background: var(--surface-2); }\n.fg-ips-bar > div { height: 100%; border-radius: 999px; }\n.fg-ips-bot { display: flex; align-items: center; gap: 12px; margin: 5px 0 0 28px; font-size: 12px; color: var(--faint); white-space: nowrap; }\n.fg-ips-bot .fg-ips-bar { flex: 1; margin: 0; }\n.fg-act { flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, var(--c) 13%, transparent); font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--c); }\n\n.fg-empty { height: 100%; min-height: 80px; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; text-align: center; border: 1px dashed var(--line-2); border-radius: 14px; color: var(--muted); font-size: 16px; padding: 14px; }\n.fg-empty small { font-size: 13px; color: var(--faint); }\n\n/* Charts */\n.fg-chart { position: relative; width: 100%; height: 100%; }\n.fg-ax { position: absolute; white-space: nowrap; font-size: 12px; line-height: 1; color: var(--faint); }\n.fg-nohist { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--faint); }\n\n/* Footer */\n.fg-footer { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; color: var(--faint); }\n.fg-legend { display: inline-flex; align-items: center; gap: 8px; }\n.fg-legend b { width: 10px; height: 10px; border-radius: 50%; margin-left: 14px; display: inline-block; background: var(--c); }\n\n/* cores de estado (no fim para vencer os defaults dos componentes) */\n.fg .ok { --c: var(--ok); } .fg .warn { --c: var(--warn); } .fg .crit { --c: var(--crit); } .fg .nd { --c: var(--nd); } .fg .info { --c: var(--in); }\n\n@keyframes fg-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }\n@media (prefers-reduced-motion: reduce) { .fg * { animation: none !important; transition: none !important; } }\n",
+        "dynamicData": true,
+        "dynamicFieldDisplayValues": true,
+        "dynamicHtmlGraphics": true,
+        "dynamicProps": true,
+        "fetchLimit": 2500,
+        "html": "<div class=\"fg\" id=\"fgRoot\">\n  <div class=\"fg-board\" id=\"fgBoard\">\n    <header class=\"fg-header\">\n      <div class=\"fg-brand\">\n        <div class=\"fg-eyebrow\">Segurança de Perímetro · FortiGate REST API</div>\n        <h1>Firewall Fortinet <span id=\"fgClient\">--</span></h1>\n      </div>\n      <div class=\"fg-header-side\">\n        <div class=\"fg-pill\"><i></i><span id=\"fgPillText\">Carregando</span></div>\n        <div class=\"fg-updated\" id=\"fgUpdated\">Aguardando dados</div>\n      </div>\n    </header>\n\n    <section class=\"fg-kpis\">\n      <div class=\"fg-card fg-kpi\" id=\"kLinks\"><div class=\"fg-label\">Links WAN</div><div class=\"fg-kpi-val\" id=\"kLinksV\">--</div><div class=\"fg-kpi-sub\" id=\"kLinksS\">&nbsp;</div></div>\n      <div class=\"fg-card fg-kpi\" id=\"kVpn\"><div class=\"fg-label\">Túneis IPsec</div><div class=\"fg-kpi-val\" id=\"kVpnV\">--</div><div class=\"fg-kpi-sub\" id=\"kVpnS\">&nbsp;</div></div>\n      <div class=\"fg-card fg-kpi\" id=\"kBgp\"><div class=\"fg-label\">Sessões BGP</div><div class=\"fg-kpi-val\" id=\"kBgpV\">--</div><div class=\"fg-kpi-sub\" id=\"kBgpS\">&nbsp;</div></div>\n      <div class=\"fg-card fg-kpi\" id=\"kSsl\"><div class=\"fg-label\">Usuários SSL VPN</div><div class=\"fg-kpi-val\" id=\"kSslV\">--</div><div class=\"fg-kpi-sub\" id=\"kSslS\">&nbsp;</div></div>\n      <div class=\"fg-card fg-kpi\" id=\"kIps\"><div class=\"fg-label\">Eventos IPS · Top 5</div><div class=\"fg-kpi-val\" id=\"kIpsV\">--</div><div class=\"fg-kpi-sub\" id=\"kIpsS\">&nbsp;</div></div>\n      <div class=\"fg-card fg-kpi info\" id=\"kTraf\"><div class=\"fg-label\">Tráfego WAN agora</div><div class=\"fg-kpi-val\" id=\"kTrafV\">--</div><div class=\"fg-kpi-sub\" id=\"kTrafS\">&nbsp;</div></div>\n    </section>\n\n    <section class=\"fg-mid\">\n      <article class=\"fg-card fg-sec\">\n        <div class=\"fg-sec-head\"><h2>Links WAN / MPLS<em id=\"fgIfCount\"></em></h2><span class=\"r\">Entrada <b style=\"color:var(--in)\">IN</b> · Saída <b style=\"color:var(--out)\">OUT</b> · disponibilidade no período</span></div>\n        <div class=\"fg-scroll\"><div class=\"fg-ifs\" id=\"fgIfs\"></div></div>\n      </article>\n      <article class=\"fg-card fg-trend\">\n        <div class=\"fg-trend-head\">\n          <div><div class=\"fg-label\">Tráfego WAN agregado</div><div class=\"fg-trend-period\" id=\"fgPeriod\">&nbsp;</div></div>\n          <div class=\"fg-avail\"><b id=\"fgAvail\">--</b><span>disponibilidade dos links</span></div>\n        </div>\n        <div class=\"fg-trend-legend\" id=\"fgLegend\"></div>\n        <div class=\"fg-trend-chart\" id=\"fgTrend\"></div>\n      </article>\n    </section>\n\n    <section class=\"fg-bottom\">\n      <article class=\"fg-card fg-sec\">\n        <div class=\"fg-sec-head\"><h2>VPN IPsec<em id=\"fgVpnCount\"></em></h2><span class=\"r\" id=\"fgVpnR\"></span></div>\n        <div class=\"fg-scroll\" id=\"fgVpns\"></div>\n      </article>\n      <article class=\"fg-card fg-sec\">\n        <div class=\"fg-sec-head\"><h2>Peers BGP<em id=\"fgBgpCount\"></em></h2><span class=\"r\" id=\"fgBgpR\"></span></div>\n        <div class=\"fg-scroll\" id=\"fgBgp\"></div>\n      </article>\n      <article class=\"fg-card fg-sec\">\n        <div class=\"fg-sec-head\"><h2>SSL VPN<em id=\"fgSslCount\"></em></h2><span class=\"r\" id=\"fgSslR\"></span></div>\n        <div class=\"fg-scroll\" id=\"fgSsl\"></div>\n      </article>\n      <article class=\"fg-card fg-sec\">\n        <div class=\"fg-sec-head\"><h2>IPS · Top 5 ataques</h2><span class=\"r\" id=\"fgIpsR\"></span></div>\n        <div class=\"fg-scroll\" id=\"fgIps\"></div>\n      </article>\n    </section>\n\n    <footer class=\"fg-footer\">\n      <span>Fonte: Zabbix · Template Fortigate Master API (interfaces, VPN IPsec, VPN SSL, BGP, IPS)</span>\n      <span class=\"fg-legend\"><b class=\"ok\"></b>Up / Online <b class=\"warn\"></b>Atenção <b class=\"crit\"></b>Down <b class=\"nd\"></b>Sem coleta</span>\n    </footer>\n  </div>\n</div>\n",
+        "monacoLanguage": "html",
+        "onInit": "",
+        "onInitOnResize": false,
+        "onRender": "// =====================================================================\n// KPI Firewall Fortinet\n// Fonte: template Zabbix \"Template Fortigate Master API\" (nomes reais dos itens LLD)\n//   Interface {#IFNAME} {#IFALIAS}: Tráfego IN | Tráfego OUT | Link Status   (bps, 0/1)\n//   VPN IPsec: {#VPN_NAME} - Tráfego IN | Tráfego OUT                       (bps)\n//   VPN IPsec: {#VPN_NAME} [{#VPN_REMOTE}] - Status                          (0/1)\n//   BGP Peer: {#BGP_PEER} (AS {#REMOTE_AS}) - Status | Prefixos Aceitos     (0/1, n)\n//   VPN SSL: {#VPN_USER} ({#TUNNEL_IP}) - Tráfego | Status                  (B acumulado, 1)\n//   IPS: {#ATTACK_NAME} ({#ACTION}) - Contagem                              (n)\n// Itens LLD que somem da API viram \"não suportados\" e param de receber valores;\n// por isso o estado considera a idade do último valor (FRESH abaixo).\n// =====================================================================\nvar CFG = {\n  ipsThreshold: 1000,                       // {$FGT.IPS.THRESHOLD}\n  fresh: { ifc: 5, vpn: 6, bgp: 6, ssl: 6, ips: 15 } // minutos sem valor => \"sem coleta\"\n};\nvar cd = (typeof codeData === \"object\" && codeData) ? codeData : {};\nif (cd.ipsThreshold) CFG.ipsThreshold = Number(cd.ipsThreshold) || CFG.ipsThreshold;\n\nvar root = htmlNode.querySelector(\"#fgRoot\");\nif (!root) return;\nvar frames = (data && Array.isArray(data.series)) ? data.series : [];\nfunction $(id) { return htmlNode.querySelector(\"#\" + id); }\n\n// ---------- utilidades ----------\nfunction at(values, i) { return typeof values.get === \"function\" ? values.get(i) : values[i]; }\nfunction esc(s) { return String(s).replace(/[&<>\"']/g, function (c) { return { \"&\": \"&amp;\", \"<\": \"&lt;\", \">\": \"&gt;\", '\"': \"&quot;\", \"'\": \"&#39;\" }[c]; }); }\nfunction num(v, d) { return new Intl.NumberFormat(\"pt-BR\", { minimumFractionDigits: 0, maximumFractionDigits: d === undefined ? 2 : d }).format(v); }\n// bps em base 1000 (igual ao Zabbix para a unidade bps)\nfunction bps(v) {\n  if (v === null || v === undefined || !isFinite(v)) return \"--\";\n  var u = [\"bps\", \"Kbps\", \"Mbps\", \"Gbps\", \"Tbps\"], i = 0, x = Math.abs(v);\n  while (x >= 1000 && i < u.length - 1) { x /= 1000; i++; }\n  return num(x, x >= 100 ? 0 : 1) + \" \" + u[i];\n}\n// bytes em base 1024 (igual ao Zabbix para a unidade B)\nfunction bytes(v) {\n  if (v === null || v === undefined || !isFinite(v)) return \"--\";\n  var u = [\"B\", \"KB\", \"MB\", \"GB\", \"TB\", \"PB\"], i = 0, x = Math.abs(v);\n  while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }\n  return num(x, x >= 100 ? 0 : 1) + \" \" + u[i];\n}\nfunction pct(v) { return (v === null || !isFinite(v)) ? \"--\" : num(v, v >= 99.95 || v === 0 ? 0 : (v >= 99 ? 2 : 1)) + \"%\"; }\nfunction ago(ms) {\n  var m = Math.round(ms / 60000);\n  if (m < 60) return m + \" min\";\n  var h = Math.round(m / 60);\n  return h < 48 ? h + \" h\" : Math.round(h / 24) + \" dias\";\n}\nfunction fieldNames(f) {\n  var c = f.config || {}, l = f.labels || {}, s = f.state || {};\n  return [c.displayNameFromDS, f.name, l.item, l.name, c.displayName, s.displayName].filter(function (x) { return typeof x === \"string\" && x; });\n}\n\n// referência de \"agora\": fim do intervalo de tempo do painel (permite olhar o passado)\nvar NOW = Date.now();\ntry { if (data && data.timeRange && data.timeRange.to) NOW = Math.min(NOW, data.timeRange.to.valueOf()); } catch (e) {}\n\n// ---------- nomes dos itens (template) ----------\nvar RE = {\n  vpnS: /VPN IPsec:\\s*(.+?)\\s*\\[([^\\]]*)\\]\\s*-\\s*Status\\s*$/i,\n  vpnT: /VPN IPsec:\\s*(.+?)\\s*-\\s*Tr[aá]fego\\s+(IN|OUT)\\s*$/i,\n  bgp: /BGP Peer:\\s*(\\S+)\\s*\\(AS\\s*([^)]*)\\)\\s*-\\s*(Status|Prefixos Aceitos)\\s*$/i,\n  ssl: /VPN SSL:\\s*(.+?)\\s*\\(([^()]*)\\)\\s*-\\s*(Tr[aá]fego|Status)\\s*$/i,\n  ips: /IPS:\\s*(.+?)\\s*\\(([^()]*)\\)\\s*-\\s*Contagem\\s*$/i,\n  ifc: /Interface\\s+(\\S+)\\s*(.*?)\\s*:\\s*(Tr[aá]fego IN|Tr[aá]fego OUT|Link Status)\\s*$/i\n};\n\nvar ifs = {}, vpns = {}, bgps = {}, ssls = {}, ipss = {};\nvar lastTs = null, hostSeen = null;\nfunction get(map, k, init) { return map[k] || (map[k] = init()); }\n\nfor (var fi = 0; fi < frames.length; fi++) {\n  var fr = frames[fi];\n  if (!fr || !fr.fields) continue;\n  var tf = null;\n  for (var a = 0; a < fr.fields.length; a++) if (fr.fields[a] && fr.fields[a].type === \"time\") { tf = fr.fields[a]; break; }\n\n  for (var j = 0; j < fr.fields.length; j++) {\n    var f = fr.fields[j];\n    if (!f || f.type !== \"number\" || !f.values) continue;\n    if (!hostSeen && f.labels && f.labels.host) hostSeen = String(f.labels.host);\n\n    // série (tempo, valor) + último valor\n    var ser = { t: [], v: [], last: null, lastT: null };\n    for (var k = 0; k < f.values.length; k++) {\n      var raw = at(f.values, k);\n      if (raw === null || raw === undefined || raw === \"\") continue;\n      var v = Number(raw);\n      if (!isFinite(v)) continue;\n      var t = tf ? Number(at(tf.values, k)) : NOW;\n      ser.t.push(t); ser.v.push(v); ser.last = v; ser.lastT = t;\n      if (lastTs === null || t > lastTs) lastTs = t;\n    }\n    if (ser.last === null) continue;\n\n    var names = fieldNames(f), m, matched = false;\n    for (var n = 0; n < names.length && !matched; n++) {\n      var nm = names[n];\n      if ((m = nm.match(RE.vpnS))) {\n        var o = get(vpns, m[1], function () { return { name: m[1], remote: \"\", status: null, inb: null, outb: null }; });\n        o.remote = m[2]; o.status = ser; matched = true;\n      } else if ((m = nm.match(RE.vpnT))) {\n        var o2 = get(vpns, m[1], function () { return { name: m[1], remote: \"\", status: null, inb: null, outb: null }; });\n        if (m[2].toUpperCase() === \"IN\") o2.inb = ser; else o2.outb = ser; matched = true;\n      } else if ((m = nm.match(RE.bgp))) {\n        var b = get(bgps, m[1], function () { return { peer: m[1], as: m[2], status: null, prefixes: null }; });\n        if (/status/i.test(m[3])) b.status = ser; else b.prefixes = ser; matched = true;\n      } else if ((m = nm.match(RE.ssl))) {\n        var key = m[1] + \"|\" + m[2];\n        var s = get(ssls, key, function () { return { user: m[1], ip: m[2], status: null, bytes: null }; });\n        if (/status/i.test(m[3])) s.status = ser; else s.bytes = ser; matched = true;\n      } else if ((m = nm.match(RE.ips))) {\n        var ik = m[1] + \"|\" + m[2];\n        var ip = get(ipss, ik, function () { return { attack: m[1], action: m[2], count: null }; });\n        ip.count = ser; matched = true;\n      } else if ((m = nm.match(RE.ifc))) {\n        var it = get(ifs, m[1], function () { return { name: m[1], alias: \"\", status: null, inb: null, outb: null }; });\n        if (m[2]) it.alias = m[2].replace(/^\\((.*)\\)$/, \"$1\").trim();\n        var met = m[3].toLowerCase();\n        if (met.indexOf(\"status\") >= 0) it.status = ser; else if (/out$/.test(met)) it.outb = ser; else it.inb = ser;\n        matched = true;\n      }\n    }\n  }\n}\n\n// ---------- estado ----------\nfunction isFresh(ser, min) { return !!ser && ser.lastT !== null && (NOW - ser.lastT) <= min * 60000; }\nfunction stateOf(ser, min) {\n  if (!ser) return \"nd\";\n  if (!isFresh(ser, min)) return \"stale\";\n  return ser.last >= 1 ? \"up\" : \"down\";\n}\nfunction availOf(ser) {\n  if (!ser || !ser.v.length) return null;\n  var up = 0; for (var i = 0; i < ser.v.length; i++) if (ser.v[i] >= 1) up++;\n  return up / ser.v.length * 100;\n}\nfunction lastFresh(ser, min) { return isFresh(ser, min) ? ser.last : null; }\nvar CLS = { up: \"ok\", down: \"crit\", stale: \"nd\", nd: \"nd\" };\nvar RANK = { down: 0, stale: 1, nd: 2, up: 3 };\nfunction byState(x, y) { return (RANK[x.st] - RANK[y.st]) || x.key.localeCompare(y.key, \"pt-BR\", { numeric: true }); }\n\nvar ifList = Object.keys(ifs).map(function (k) {\n  var o = ifs[k]; o.key = (o.alias && o.alias !== o.name ? o.alias : o.name);\n  o.st = stateOf(o.status, CFG.fresh.ifc); o.avail = availOf(o.status);\n  o.rin = lastFresh(o.inb, CFG.fresh.ifc); o.rout = lastFresh(o.outb, CFG.fresh.ifc);\n  return o;\n}).sort(byState);\nvar vpnList = Object.keys(vpns).map(function (k) {\n  var o = vpns[k]; o.key = o.name; o.st = stateOf(o.status, CFG.fresh.vpn); o.avail = availOf(o.status);\n  o.rin = lastFresh(o.inb, CFG.fresh.vpn); o.rout = lastFresh(o.outb, CFG.fresh.vpn);\n  return o;\n}).sort(byState);\nvar bgpList = Object.keys(bgps).map(function (k) {\n  var o = bgps[k]; o.key = o.peer; o.st = stateOf(o.status, CFG.fresh.bgp); o.avail = availOf(o.status);\n  o.pfx = lastFresh(o.prefixes, CFG.fresh.bgp);\n  return o;\n}).sort(byState);\nvar sslAll = Object.keys(ssls).map(function (k) { return ssls[k]; });\nvar sslList = sslAll.filter(function (o) {\n  var ref = o.status || o.bytes;\n  return isFresh(ref, CFG.fresh.ssl) && (!o.status || o.status.last >= 1);\n}).map(function (o) {\n  // taxa média pelos dois últimos pontos do contador de bytes da sessão\n  o.vol = o.bytes ? o.bytes.last : null; o.rate = null;\n  var b = o.bytes;\n  if (b && b.v.length > 1) {\n    var i = b.v.length - 1, dt = (b.t[i] - b.t[i - 1]) / 1000, dv = b.v[i] - b.v[i - 1];\n    if (dt > 0 && dv >= 0) o.rate = dv * 8 / dt;\n  }\n  o.first = (o.status || o.bytes).t[0];\n  return o;\n}).sort(function (x, y) { return (y.vol || 0) - (x.vol || 0) || x.user.localeCompare(y.user); });\nvar sslUsersPeriod = {}; sslAll.forEach(function (o) { sslUsersPeriod[o.user] = 1; });\nvar sslUsersNow = {}; sslList.forEach(function (o) { sslUsersNow[o.user] = 1; });\n\nvar ipsList = Object.keys(ipss).map(function (k) { return ipss[k]; })\n  .filter(function (o) { return isFresh(o.count, CFG.fresh.ips) && o.count.last > 0; })\n  .sort(function (x, y) { return y.count.last - x.count.last; }).slice(0, 5);\n\nfunction count(list, st) { return list.filter(function (o) { return o.st === st; }).length; }\nvar ifUp = count(ifList, \"up\"), ifDown = count(ifList, \"down\"), ifStale = count(ifList, \"stale\");\nvar vpnUp = count(vpnList, \"up\"), vpnDown = count(vpnList, \"down\"), vpnStale = count(vpnList, \"stale\");\nvar bgpUp = count(bgpList, \"up\"), bgpDown = count(bgpList, \"down\"), bgpStale = count(bgpList, \"stale\");\nvar ipsTotal = ipsList.reduce(function (s, o) { return s + o.count.last; }, 0);\nvar ipsOver = ipsList.filter(function (o) { return o.count.last > CFG.ipsThreshold; }).length;\n\n// ---------- status geral ----------\nvar issues = [];\nif (ifDown) issues.push(ifDown + (ifDown > 1 ? \" links offline\" : \" link offline\"));\nif (bgpDown) issues.push(bgpDown + (bgpDown > 1 ? \" sessões BGP down\" : \" sessão BGP down\"));\nif (vpnDown) issues.push(vpnDown + (vpnDown > 1 ? \" túneis IPsec down\" : \" túnel IPsec down\"));\nif (ipsOver) issues.push(ipsOver + \" ataque(s) acima de \" + num(CFG.ipsThreshold, 0) + \" eventos\");\nvar staleTotal = ifStale + vpnStale + bgpStale;\nif (staleTotal) issues.push(staleTotal + \" item(ns) sem coleta\");\n\nvar hasData = ifList.length + vpnList.length + bgpList.length + sslAll.length + Object.keys(ipss).length > 0;\nvar level = !hasData ? \"\" : (ifDown || bgpDown || vpnDown) ? \"crit\" : (ipsOver || staleTotal) ? \"warn\" : \"ok\";\nroot.className = \"fg \" + level;\n$(\"fgPillText\").textContent = !hasData ? \"Sem dados\" : level === \"crit\" ? \"Crítico\" : level === \"warn\" ? \"Atenção\" : \"Operacional\";\n\n// nome do cliente: variável $host (ex.: CLIENTE_EXEMPLO_FORTIGATE -> EXEMPLO)\nvar hostName = \"\";\ntry { if (typeof getTemplateSrv === \"function\") hostName = getTemplateSrv().replace(\"$host\"); } catch (e) {}\nif (!hostName || hostName.charAt(0) === \"$\") hostName = hostSeen || cd.cliente || \"\";\n$(\"fgClient\").textContent = (cd.cliente || hostName.replace(/^CLIENTE_/i, \"\").replace(/_?FORTI(GATE)?$/i, \"\").replace(/_/g, \" \") || \"FortiGate\");\n\nvar upd = lastTs ? \"Atualizado em <b>\" + new Date(lastTs).toLocaleString(\"pt-BR\", { day: \"2-digit\", month: \"2-digit\", year: \"numeric\", hour: \"2-digit\", minute: \"2-digit\" }) + \"</b>\" : \"Aguardando dados\";\n$(\"fgUpdated\").innerHTML = (issues.length ? esc(issues.join(\" · \")) + \" &nbsp;·&nbsp; \" : \"\") + upd;\n\n// ---------- KPIs ----------\nfunction kpi(id, cls, val, sub) {\n  var el = $(id); el.className = \"fg-card fg-kpi \" + (cls || \"\");\n  $(id + \"V\").innerHTML = val; $(id + \"S\").innerHTML = sub;\n}\nfunction ratio(a, b) { return b ? a + \"<small> / \" + b + \"</small>\" : \"--\"; }\nkpi(\"kLinks\", !ifList.length ? \"nd\" : ifDown ? \"crit\" : ifStale ? \"warn\" : \"ok\", ratio(ifUp, ifList.length),\n  !ifList.length ? \"Nenhuma interface\" : ifDown ? '<span class=\"c\">' + ifDown + \" offline</span>\" : ifStale ? '<span class=\"w\">' + ifStale + \" sem coleta</span>\" : \"Todos online\");\nkpi(\"kVpn\", !vpnList.length ? \"nd\" : vpnDown ? \"crit\" : vpnStale ? \"warn\" : \"ok\", ratio(vpnUp, vpnList.length),\n  !vpnList.length ? \"Nenhum túnel\" : vpnDown ? '<span class=\"c\">' + vpnDown + \" down</span>\" + (vpnStale ? \" · \" + vpnStale + \" sem coleta\" : \"\") : \"Todos estabelecidos\");\nvar pfxTotal = bgpList.reduce(function (s, o) { return s + (o.pfx || 0); }, 0);\nkpi(\"kBgp\", !bgpList.length ? \"nd\" : bgpDown ? \"crit\" : \"ok\", ratio(bgpUp, bgpList.length),\n  !bgpList.length ? \"Nenhum peer\" : (bgpDown ? '<span class=\"c\">' + bgpDown + \" down</span> · \" : \"\") + \"<b>\" + num(pfxTotal, 0) + \"</b> prefixos aceitos\");\nkpi(\"kSsl\", \"info\", String(Object.keys(sslUsersNow).length),\n  \"<b>\" + sslList.length + \"</b> túnel(is) · \" + Object.keys(sslUsersPeriod).length + \" no período\");\nkpi(\"kIps\", !ipsList.length ? \"ok\" : ipsOver ? \"crit\" : \"warn\", num(ipsTotal, 0),\n  !ipsList.length ? \"Nenhum evento recente\" : ipsOver ? '<span class=\"c\">' + ipsOver + \" acima do limite</span>\" : \"Maior: <b>\" + esc(ipsList[0].attack) + \"</b>\");\nvar totIn = null, totOut = null;\nifList.forEach(function (o) { if (o.rin !== null) totIn = (totIn || 0) + o.rin; if (o.rout !== null) totOut = (totOut || 0) + o.rout; });\nkpi(\"kTraf\", \"info\", '<span style=\"color:var(--in)\">↓</span> ' + bps(totIn), '<span style=\"color:var(--out)\">↑</span> <b>' + bps(totOut) + \"</b> de saída\");\n\n// ---------- gráficos ----------\nvar gSeq = 0;\nfunction niceMax(v) {\n  if (!(v > 0)) return 1;\n  var p = Math.pow(10, Math.floor(Math.log10(v))), r = v / p;\n  return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * p;\n}\n// series: [{t:[], v:[], color}]\nfunction chart(el, series, opts) {\n  opts = opts || {};\n  var w = Math.max(60, el.clientWidth || 600), h = Math.max(30, el.clientHeight || 120);\n  series = series.filter(function (s) { return s && s.v.length > 1; });\n  if (!series.length) return '<div class=\"fg-nohist\">' + (opts.empty || \"Sem histórico no período\") + \"</div>\";\n  var tmin = Infinity, tmax = -Infinity, vmax = 0;\n  series.forEach(function (s) { tmin = Math.min(tmin, s.t[0]); tmax = Math.max(tmax, s.t[s.t.length - 1]); s.v.forEach(function (x) { if (x > vmax) vmax = x; }); });\n  if (tmax === tmin) tmax = tmin + 1;\n  var hi = niceMax(vmax * 1.08);\n  var padT = opts.axis ? 12 : 3, padB = opts.axis ? 24 : 0, padL = opts.axis ? 74 : 0;\n  function X(x) { return padL + (x - tmin) / (tmax - tmin) * (w - padL); }\n  function Y(y) { return padT + (1 - y / hi) * (h - padT - padB); }\n  var svg = '<svg width=\"' + w + '\" height=\"' + h + '\" viewBox=\"0 0 ' + w + \" \" + h + '\" style=\"display:block;overflow:visible\"><defs>';\n  var body = \"\", labels = \"\";\n  function lbl(x, y, txt, align) {\n    var tx = align === \"end\" ? \"-100%\" : align === \"middle\" ? \"-50%\" : \"0\";\n    return '<span class=\"fg-ax\" style=\"left:' + x.toFixed(1) + \"px;top:\" + y.toFixed(1) + \"px;transform:translate(\" + tx + ',-50%)\">' + txt + \"</span>\";\n  }\n  if (opts.axis) {\n    for (var q = 0; q <= 4; q++) {\n      var tv = hi * q / 4, yy = Y(tv).toFixed(1);\n      body += '<line x1=\"' + padL + '\" x2=\"' + w + '\" y1=\"' + yy + '\" y2=\"' + yy + '\" stroke=\"rgba(255,255,255,0.06)\"/>';\n      labels += lbl(padL - 10, Y(tv), bps(tv), \"end\");\n    }\n    var fmt = (tmax - tmin < 36 * 3600e3) ? { hour: \"2-digit\", minute: \"2-digit\" } : { day: \"2-digit\", month: \"2-digit\" };\n    for (var p = 0; p <= 4; p++) {\n      var tt = tmin + (tmax - tmin) * p / 4;\n      labels += lbl(X(tt), h - 8, new Date(tt).toLocaleString(\"pt-BR\", fmt), p === 0 ? \"start\" : p === 4 ? \"end\" : \"middle\");\n    }\n  }\n  series.forEach(function (s) {\n    var id = \"fgg\" + (++gSeq), n = s.v.length, step = Math.max(1, Math.floor(n / 400)), d = \"\";\n    for (var i = 0; i < n; i += step) d += (d ? \"L\" : \"M\") + X(s.t[i]).toFixed(1) + \" \" + Y(s.v[i]).toFixed(1);\n    d += \"L\" + X(s.t[n - 1]).toFixed(1) + \" \" + Y(s.v[n - 1]).toFixed(1);\n    var area = d + \"L\" + X(s.t[n - 1]).toFixed(1) + \" \" + Y(0).toFixed(1) + \"L\" + X(s.t[0]).toFixed(1) + \" \" + Y(0).toFixed(1) + \"Z\";\n    svg += '<linearGradient id=\"' + id + '\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"' + s.color + '\" stop-opacity=\"' + (opts.axis ? \".26\" : \".22\") + '\"/><stop offset=\"1\" stop-color=\"' + s.color + '\" stop-opacity=\"0\"/></linearGradient>';\n    body += '<path d=\"' + area + '\" fill=\"url(#' + id + ')\"/><path d=\"' + d + '\" fill=\"none\" stroke=\"' + s.color + '\" stroke-width=\"' + (opts.axis ? 2.4 : 1.8) + '\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>';\n    if (opts.axis) body += '<circle cx=\"' + X(s.t[n - 1]).toFixed(1) + '\" cy=\"' + Y(s.v[n - 1]).toFixed(1) + '\" r=\"4\" fill=\"' + s.color + '\"/>';\n  });\n  return '<div class=\"fg-chart\">' + svg + \"</defs>\" + body + \"</svg>\" + labels + \"</div>\";\n}\n\n// soma de várias séries alinhadas em baldes de 1 min (carrega o último valor de cada uma)\nfunction sumSeries(list) {\n  list = list.filter(function (s) { return s && s.v.length; });\n  if (!list.length) return null;\n  var STEP = 60000, keys = {};\n  list.forEach(function (s) { s.t.forEach(function (t) { keys[Math.round(t / STEP)] = 1; }); });\n  var ks = Object.keys(keys).map(Number).sort(function (a, b) { return a - b; });\n  var maps = list.map(function (s) { var m = {}; s.t.forEach(function (t, i) { m[Math.round(t / STEP)] = s.v[i]; }); return { m: m, first: Math.round(s.t[0] / STEP), last: null }; });\n  var out = { t: [], v: [] };\n  ks.forEach(function (k) {\n    var sum = 0;\n    maps.forEach(function (mm) { if (mm.m[k] !== undefined) mm.last = mm.m[k]; if (k >= mm.first && mm.last !== null) sum += mm.last; });\n    out.t.push(k * STEP); out.v.push(sum);\n  });\n  return out;\n}\nfunction peak(s) { return s && s.v.length ? Math.max.apply(null, s.v) : null; }\n\n// ---------- interfaces ----------\nvar ST_TXT = { up: \"Online\", down: \"Offline\", stale: \"Sem coleta\", nd: \"Sem status\" };\n$(\"fgIfCount\").textContent = ifList.length ? ifList.length + (ifList.length === 1 ? \" link\" : \" links\") : \"\";\nvar ifGrid = $(\"fgIfs\");\nifGrid.style.setProperty(\"--cols\", String(ifList.length <= 2 ? Math.max(1, ifList.length) : ifList.length === 4 ? 2 : 3));\nif (!ifList.length) {\n  var seen = [];\n  frames.forEach(function (fr) { (fr.fields || []).forEach(function (f) { if (f && f.type === \"number\") seen.push(fieldNames(f)[0] || \"(sem nome)\"); }); });\n  ifGrid.style.gridAutoRows = \"260px\";\n  ifGrid.innerHTML = '<div class=\"fg-empty\" style=\"grid-column:1/-1\">Nenhuma interface encontrada' +\n    (seen.length ? \"<small>Séries recebidas: \" + esc(seen.slice(0, 10).join(\" · \")) + \"</small>\" : \"<small>Verifique o grupo / host selecionados no topo da dashboard.</small>\") + \"</div>\";\n} else {\n  ifGrid.style.gridAutoRows = ifList.length <= 3 ? \"minmax(129px, 1fr)\" : \"129px\";\n  ifGrid.style.height = ifList.length <= 3 ? \"100%\" : \"\";\n  ifGrid.innerHTML = ifList.map(function (o, i) {\n    var title = o.alias && o.alias !== o.name ? o.alias : o.name;\n    var sub = (o.alias && o.alias !== o.name ? o.name + \" · \" : \"\") + (o.avail === null ? \"sem histórico\" : pct(o.avail) + \" disponível\") +\n      (o.st === \"stale\" && o.status ? \" · último valor há \" + ago(NOW - o.status.lastT) : \"\");\n    return '<div class=\"fg-if ' + o.st + \" \" + CLS[o.st] + '\" style=\"--c:var(--' + (o.st === \"up\" ? \"ok\" : o.st === \"down\" ? \"crit\" : \"nd\") + ')\">' +\n      '<div class=\"fg-if-head\"><div style=\"min-width:0\"><div class=\"fg-if-name\" title=\"' + esc(title) + '\">' + esc(title) + \"</div>\" +\n      '<div class=\"fg-if-id\">' + esc(sub) + \"</div></div>\" +\n      '<span class=\"fg-tag ' + CLS[o.st] + '\">' + ST_TXT[o.st] + \"</span></div>\" +\n      '<div class=\"fg-if-rates\"><span class=\"in\"><small>IN</small>' + bps(o.rin) + '</span><span class=\"out\"><small>OUT</small>' + bps(o.rout) + \"</span></div>\" +\n      '<div class=\"fg-if-spark\" data-i=\"' + i + '\"></div></div>';\n  }).join(\"\");\n  var sp = ifGrid.querySelectorAll(\".fg-if-spark\");\n  for (var si = 0; si < sp.length; si++) {\n    var oo = ifList[Number(sp[si].getAttribute(\"data-i\"))];\n    sp[si].innerHTML = chart(sp[si], [{ t: (oo.inb || {}).t || [], v: (oo.inb || {}).v || [], color: \"#38bdf8\" }, { t: (oo.outb || {}).t || [], v: (oo.outb || {}).v || [], color: \"#a78bfa\" }], { empty: \"&nbsp;\" });\n  }\n}\n\n// tendência agregada\nvar sIn = sumSeries(ifList.map(function (o) { return o.inb; }));\nvar sOut = sumSeries(ifList.map(function (o) { return o.outb; }));\nvar trendEl = $(\"fgTrend\");\ntrendEl.innerHTML = chart(trendEl, [sIn && { t: sIn.t, v: sIn.v, color: \"#38bdf8\" }, sOut && { t: sOut.t, v: sOut.v, color: \"#a78bfa\" }].filter(Boolean), { axis: true });\n$(\"fgLegend\").innerHTML = '<span><i style=\"background:#38bdf8\"></i>Entrada · pico<b>' + bps(peak(sIn)) + \"</b></span>\" +\n  '<span><i style=\"background:#a78bfa\"></i>Saída · pico<b>' + bps(peak(sOut)) + \"</b></span>\";\nvar tsAll = sIn || sOut;\nif (tsAll && tsAll.t.length > 1) {\n  var dfmt = { day: \"2-digit\", month: \"2-digit\", hour: \"2-digit\", minute: \"2-digit\" };\n  $(\"fgPeriod\").textContent = new Date(tsAll.t[0]).toLocaleString(\"pt-BR\", dfmt) + \" → \" + new Date(tsAll.t[tsAll.t.length - 1]).toLocaleString(\"pt-BR\", dfmt);\n} else $(\"fgPeriod\").innerHTML = \"&nbsp;\";\nvar avs = ifList.map(function (o) { return o.avail; }).filter(function (x) { return x !== null; });\nvar avg = avs.length ? avs.reduce(function (s, x) { return s + x; }, 0) / avs.length : null;\nvar avEl = $(\"fgAvail\");\navEl.textContent = pct(avg);\navEl.style.color = avg === null ? \"\" : avg >= 99.5 ? \"var(--ok)\" : avg >= 95 ? \"var(--warn)\" : \"var(--crit)\";\n\n// ---------- listas ----------\nfunction empty(msg, sub) { return '<div class=\"fg-empty\">' + msg + (sub ? \"<small>\" + sub + \"</small>\" : \"\") + \"</div>\"; }\n\n// VPN IPsec\n$(\"fgVpnCount\").textContent = vpnList.length ? vpnUp + \"/\" + vpnList.length + \" ativos\" : \"\";\n$(\"fgVpnR\").innerHTML = vpnList.length ? \"IN / OUT\" : \"\";\n$(\"fgVpns\").innerHTML = !vpnList.length ? empty(\"Nenhum túnel IPsec descoberto\") : '<div class=\"fg-listw\">' + vpnList.map(function (o) {\n  var sub = (o.remote && o.remote !== \"0.0.0.0\" ? '<span class=\"mono\">' + esc(o.remote) + \"</span>\" : \"gateway dinâmico\") +\n    (o.avail !== null ? \" · \" + pct(o.avail) : \"\") + (o.st === \"stale\" && o.status ? \" · sem coleta há \" + ago(NOW - o.status.lastT) : \"\");\n  return '<div class=\"fg-row' + (o.st === \"down\" ? \" down\" : \"\") + '\"><span class=\"fg-dot ' + CLS[o.st] + '\"></span>' +\n    '<div class=\"fg-row-main\"><div class=\"fg-row-name\" title=\"' + esc(o.name) + '\">' + esc(o.name) + '</div><div class=\"fg-row-sub\">' + sub + \"</div></div>\" +\n    '<div class=\"fg-row-side\">' + (o.st === \"down\" ? '<span class=\"fg-tag crit\">Down</span>' :\n      '<span class=\"in\">↓ ' + bps(o.rin) + '</span><small><span class=\"out\">↑ ' + bps(o.rout) + \"</span></small>\") + \"</div></div>\";\n}).join(\"\") + \"</div>\";\n\n// BGP\n$(\"fgBgpCount\").textContent = bgpList.length ? bgpUp + \"/\" + bgpList.length + \" established\" : \"\";\n$(\"fgBgpR\").textContent = bgpList.length ? \"prefixos\" : \"\";\n$(\"fgBgp\").innerHTML = !bgpList.length ? empty(\"Nenhum peer BGP descoberto\", \"VDOM sem BGP ou API sem permissão de router\") : '<div class=\"fg-listw\">' + bgpList.map(function (o) {\n  var tag = o.st === \"up\" ? \"\" : '<span class=\"fg-tag ' + CLS[o.st] + '\">' + (o.st === \"down\" ? \"Down\" : ST_TXT[o.st]) + \"</span>\";\n  return '<div class=\"fg-row' + (o.st === \"down\" ? \" down\" : \"\") + '\"><span class=\"fg-dot ' + CLS[o.st] + '\"></span>' +\n    '<div class=\"fg-row-main\"><div class=\"fg-row-name mono\">' + esc(o.peer) + '</div><div class=\"fg-row-sub\">AS ' + esc(o.as) +\n    (o.avail !== null ? \" · \" + pct(o.avail) + \" established\" : \"\") + \"</div></div>\" +\n    '<div class=\"fg-row-side\">' + (tag || \"<b>\" + (o.pfx === null ? \"--\" : num(o.pfx, 0)) + \"</b><small>aceitos</small>\") + \"</div></div>\";\n}).join(\"\") + \"</div>\";\n\n// SSL VPN\n$(\"fgSslCount\").textContent = sslList.length ? sslList.length + \" conectado\" + (sslList.length > 1 ? \"s\" : \"\") : \"\";\n$(\"fgSslR\").textContent = sslList.length ? \"volume · taxa\" : \"\";\n$(\"fgSsl\").innerHTML = !sslList.length ? empty(\"Nenhum usuário conectado\", Object.keys(sslUsersPeriod).length ? Object.keys(sslUsersPeriod).length + \" usuário(s) conectaram no período\" : \"\") : '<div class=\"fg-listw\">' + sslList.map(function (o) {\n  return '<div class=\"fg-row\"><span class=\"fg-dot ok\"></span>' +\n    '<div class=\"fg-row-main\"><div class=\"fg-row-name\" title=\"' + esc(o.user) + '\">' + esc(o.user) + '</div><div class=\"fg-row-sub\"><span class=\"mono\">' + esc(o.ip) + \"</span>\" +\n    (o.first ? \" · desde \" + new Date(o.first).toLocaleTimeString(\"pt-BR\", { hour: \"2-digit\", minute: \"2-digit\" }) : \"\") + \"</div></div>\" +\n    '<div class=\"fg-row-side\"><b>' + bytes(o.vol) + \"</b><small>\" + (o.rate === null ? \"&nbsp;\" : bps(o.rate)) + \"</small></div></div>\";\n}).join(\"\") + \"</div>\";\n\n// IPS\nvar ACT = { block: \"crit\", blocked: \"crit\", drop: \"crit\", dropped: \"crit\", deny: \"crit\", reset: \"crit\", pass: \"warn\", passed: \"warn\", detected: \"warn\", monitor: \"warn\", allow: \"warn\", accept: \"warn\" };\n$(\"fgIpsR\").innerHTML = \"limite <b>\" + num(CFG.ipsThreshold, 0) + \"</b>\";\nvar ipsMax = Math.max(CFG.ipsThreshold, ipsList.length ? ipsList[0].count.last : 0);\n$(\"fgIps\").innerHTML = !ipsList.length ? empty(\"Nenhum evento IPS no último ciclo\", \"Coleta a cada 5 min (top 5 por assinatura)\") : '<div class=\"fg-ips\">' + ipsList.map(function (o, i) {\n  var c = o.count.last, over = c > CFG.ipsThreshold, col = over ? \"var(--crit)\" : \"var(--warn)\";\n  var ac = ACT[String(o.action).toLowerCase()] || \"nd\";\n  return '<div class=\"fg-ips-item\"><div class=\"fg-ips-top\"><span class=\"fg-ips-rank\">' + (i + 1) + '</span><span class=\"fg-ips-name\" title=\"' + esc(o.attack) + '\">' + esc(o.attack) + \"</span>\" +\n    '<span class=\"fg-ips-count\" style=\"color:' + (over ? \"var(--crit)\" : \"var(--text)\") + '\">' + num(c, 0) + \"</span></div>\" +\n    '<div class=\"fg-ips-bot\"><span class=\"fg-act ' + ac + '\">' + esc(o.action) + '</span><div class=\"fg-ips-bar\"><div style=\"width:' + Math.max(2, c / ipsMax * 100).toFixed(1) + \"%;background:linear-gradient(90deg, color-mix(in srgb, \" + col + \" 45%, transparent), \" + col + ')\"></div>' +\n    '<span style=\"position:absolute;top:-4px;height:16px;width:2px;border-radius:2px;background:rgba(244,63,94,.6);left:' + (CFG.ipsThreshold / ipsMax * 100).toFixed(1) + '%\"></span></div>' +\n    '<span>' + (over ? '<b style=\"color:var(--crit)\">acima do limite</b>' : num(c / CFG.ipsThreshold * 100, 0) + '% do limite') + '</span></div></div>';\n}).join(\"\") + \"</div>\";\n\n// ---------- layout adaptativo ----------\n// altura da faixa de links: compacta com até 3 links (uma linha de cards)\nroot.style.setProperty(\"--midh\", ifList.length <= 3 ? \"268px\" : \"324px\");\n// colunas de baixo: listas vazias encolhem, listas longas ganham espaço\nfunction wt(n, empty, base, big) { return !n ? empty : n > 5 ? big : base; }\nroot.style.setProperty(\"--bcols\", [wt(vpnList.length, .8, 1.25, 1.5), wt(bgpList.length, .75, 1, 1.15), wt(sslList.length, .8, 1, 1.6), wt(ipsList.length, .8, 1.2, 1.2)]\n  .map(function (x) { return \"minmax(0, \" + x + \"fr)\"; }).join(\" \"));\n\n// ---------- tela cheia: preenche todo o painel, escala pela largura (base 1920) ----------\nvar board = $(\"fgBoard\");\nfunction applyScale() {\n  var host = htmlNode.host || root.parentElement || root;\n  var w = Math.max(root.clientWidth || host.clientWidth || 1, 1), h = Math.max(root.clientHeight || host.clientHeight || 1, 1);\n  var s = Math.min(w / 1920, h / 880);\n  root.style.setProperty(\"--s\", String(s));\n  root.style.setProperty(\"--bw\", (w / s) + \"px\");\n  root.style.setProperty(\"--bh\", (h / s) + \"px\");\n  fitLists();\n}\n// listas longas: 2 colunas quando o card for largo e indicador \"+N\" quando ainda não couber\nfunction fitLists() {\n  [\"fgVpns\", \"fgSsl\", \"fgBgp\", \"fgIps\"].forEach(function (id) {\n    var sc = $(id); if (!sc) return;\n    var rows = sc.querySelectorAll(\".fg-row, .fg-ips-item\");\n    var wrap = sc.firstElementChild;\n    if (wrap && wrap.classList.contains(\"fg-listw\")) wrap.classList.toggle(\"fg-list2\", sc.clientWidth >= 520 && rows.length * 54 > sc.clientHeight);\n    var more = sc.parentElement.querySelector(\".fg-more\");\n    var hidden = 0, lim = sc.getBoundingClientRect().bottom;\n    for (var i = 0; i < rows.length; i++) if (rows[i].getBoundingClientRect().bottom > lim + 2) hidden++;\n    var over = sc.scrollHeight > sc.clientHeight + 4;\n    sc.classList.toggle(\"more\", over);\n    if (over && hidden) {\n      if (!more) { more = document.createElement(\"div\"); more.className = \"fg-more\"; sc.parentElement.appendChild(more); }\n      more.textContent = \"+\" + hidden + \" abaixo · role para ver\";\n    } else if (more) more.remove();\n  });\n}\napplyScale();\nif (htmlNode.__fgObserver) htmlNode.__fgObserver.disconnect();\nif (typeof ResizeObserver !== \"undefined\") {\n  htmlNode.__fgObserver = new ResizeObserver(applyScale);\n  htmlNode.__fgObserver.observe(htmlNode.host || root.parentElement || root);\n}\n",
+        "overflow": "hidden",
+        "panelupdateDebounce": 500,
+        "panelupdateOnMount": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "renderOnMount": true,
+        "rootCSS": "",
+        "useCompiledGetters": true,
+        "useGrafanaScrollbar": true
+      },
+      "pluginVersion": "2.2.3",
+      "targets": [
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/^Interface /"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "A",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        },
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/^VPN IPsec: /"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "B",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        },
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/^BGP Peer: /"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "C",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        },
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/^VPN SSL: /"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "D",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        },
+        {
+          "application": {
+            "filter": ""
+          },
+          "countTriggersBy": "",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource"
+          },
+          "evaltype": "0",
+          "functions": [],
+          "group": {
+            "filter": "$grupo"
+          },
+          "host": {
+            "filter": "$host"
+          },
+          "item": {
+            "filter": "/^IPS: /"
+          },
+          "itemTag": {
+            "filter": ""
+          },
+          "macro": {
+            "filter": ""
+          },
+          "options": {
+            "count": false,
+            "disableDataAlignment": false,
+            "showDisabledItems": false,
+            "skipEmptyValues": false,
+            "useTrends": "default",
+            "useZabbixValueMapping": false
+          },
+          "proxy": {
+            "filter": ""
+          },
+          "queryType": "0",
+          "refId": "E",
+          "resultFormat": "time_series",
+          "schema": 12,
+          "table": {
+            "skipEmptyValues": false
+          },
+          "tags": {
+            "filter": ""
+          },
+          "textFilter": "",
+          "trigger": {
+            "filter": ""
+          }
+        }
+      ],
+      "title": "",
+      "transparent": true,
+      "type": "gapit-htmlgraphics-panel"
+    }
+  ],
+  "preload": false,
+  "refresh": "1m",
+  "schemaVersion": 41,
+  "tags": [
+    "opengraph",
+    "zabbix"
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "grupo",
+        "label": "Grupo Zabbix (host group)",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "options": []
+      },
+      {
+        "type": "textbox",
+        "name": "host",
+        "label": "Host do FortiGate",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "options": []
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {
+    "hidden": true
+  },
+  "timezone": "browser",
+  "title": "KPI Firewall Fortinet"
+}

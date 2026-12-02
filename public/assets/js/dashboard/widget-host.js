@@ -48,7 +48,7 @@ export class WidgetHost {
 
   /** Sets code (and optionally data) — re-executes the panel. */
   setCode(code, data = this.data, meta = this.meta) {
-    this.code = { html: code?.html || '', css: code?.css || '', js: code?.js || '' };
+    this.code = { html: code?.html || '', css: code?.css || '', js: code?.js || '', init: code?.init || '', codeData: code?.codeData || '' };
     this.data = data;
     this.meta = meta;
     this._post({ type: 'og:init', code: this.code, data: this.data, meta: this.meta });
