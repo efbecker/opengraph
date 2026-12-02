@@ -4,11 +4,13 @@ declare(strict_types=1);
 namespace OpenGraph\Controllers;
 
 use OpenGraph\Auth\Auth;
+use OpenGraph\Auth\TwoFactor;
 use OpenGraph\Core\Audit;
 use OpenGraph\Core\Env;
 use OpenGraph\Core\HttpException;
 use OpenGraph\Core\Request;
 use OpenGraph\Core\Response;
+use OpenGraph\Core\SecurityLog;
 use OpenGraph\Core\Session;
 use OpenGraph\Mail\Mailer;
 use OpenGraph\Security\RateLimiter;
@@ -16,6 +18,8 @@ use OpenGraph\Security\RateLimiter;
 final class AuthController extends Controller
 {
     // Used to keep timing constant when the e-mail does not exist.
+    private const MFA_TTL = 300;
+    private const MFA_MAX_TRIES = 5;
     private const DUMMY_HASH = '$argon2id$v=19$m=65536,t=4,p=1$RElaNUhrb1FNYzR0eWF5eA$+HgAUgettejeoCYSBLkKohEgUBvC2SU38MIHsoubKkQ';
 
     public function loginPage(Request $req): void
@@ -37,6 +41,7 @@ final class AuthController extends Controller
         $limiter = new RateLimiter($this->db());
         $ip = $req->ip();
         if (($wait = $limiter->ipBlockedFor($ip)) > 0) {
+            SecurityLog::authFailure($ip, (string) $req->input('email', ''), 'ip_blocked');
             throw new HttpException(429, 'Muitas tentativas a partir deste IP. Tente novamente em ' . (int) ceil($wait / 60) . ' min.');
         }
         $email = strtolower(trim((string) $req->input('email', '')));
@@ -45,10 +50,11 @@ final class AuthController extends Controller
             throw new HttpException(422, 'Informe e-mail e senha.');
         }
         $user = $this->db()->one(
-            'SELECT id, email, name, role, password_hash, is_active, session_version, locked_until,
+            "SELECT id, email, name, role, password_hash, is_active, session_version, locked_until,
+                    to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at,
                     (locked_until IS NOT NULL AND locked_until > now()) AS locked,
                     GREATEST(0, EXTRACT(EPOCH FROM (locked_until - now())))::int AS lock_secs
-               FROM users WHERE email = :e',
+               FROM users WHERE email = :e",
             ['e' => $email]
         );
         $valid = password_verify($password, $user['password_hash'] ?? self::DUMMY_HASH);
@@ -56,6 +62,7 @@ final class AuthController extends Controller
         if ($user && $user['locked']) {
             $limiter->record($ip, $email, false);
             Audit::log($req, (int) $user['id'], 'auth.login_locked', 'user', $user['id']);
+            SecurityLog::authFailure($ip, $email, 'account_locked');
             throw new HttpException(423, 'Conta temporariamente bloqueada por excesso de tentativas. Tente em ' . max(1, (int) ceil($user['lock_secs'] / 60)) . ' min.');
         }
         if (!$user || !$valid) {
@@ -64,6 +71,7 @@ final class AuthController extends Controller
                 $limiter->accountFailure((int) $user['id']);
             }
             Audit::log($req, $user ? (int) $user['id'] : null, 'auth.login_failed', 'user', $user['id'] ?? null, ['email' => $email]);
+            SecurityLog::authFailure($ip, $email, $user ? 'bad_password' : 'unknown_user');
             throw new HttpException(401, 'E-mail ou senha inválidos.');
         }
         if (!$user['is_active']) {
@@ -73,11 +81,85 @@ final class AuthController extends Controller
         if (password_needs_rehash($user['password_hash'], PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1])) {
             $this->db()->run('UPDATE users SET password_hash = :h WHERE id = :id', ['h' => Auth::passwordHash($password), 'id' => $user['id']]);
         }
+        $next = self::safeNext((string) $req->input('next', ''));
+        if (!empty($user['totp_enabled_at'])) {
+            // Password OK, second factor still missing: keep a short-lived "pending" state
+            // in a fresh session id; the user is NOT logged in yet.
+            Session::regenerate();
+            $_SESSION['mfa_pending'] = [
+                'uid' => (int) $user['id'], 'sv' => (int) $user['session_version'], 'email' => $email,
+                'at' => time(), 'tries' => 0, 'next' => $next,
+            ];
+            Response::json(['ok' => true, 'mfa_required' => true, 'csrf' => Session::csrfToken()]);
+        }
+        $this->completeLogin($req, $user, $ip, $email, 'password');
+        if (TwoFactor::requiredFor((string) $user['role'])) {
+            $next = '/account/security?enroll=1';
+        }
+        Response::json(['ok' => true, 'redirect' => $next]);
+    }
+
+    /** Second step of the login: TOTP code or a recovery code. */
+    public function mfa(Request $req): void
+    {
+        Session::verifyCsrf($req);
+        $ip = $req->ip();
+        $p = $_SESSION['mfa_pending'] ?? null;
+        if (!is_array($p) || time() - (int) $p['at'] > self::MFA_TTL) {
+            unset($_SESSION['mfa_pending']);
+            throw new HttpException(409, 'O tempo para informar o código expirou. Entre novamente.', ['restart' => true]);
+        }
+        $limiter = new RateLimiter($this->db());
+        if (($wait = $limiter->ipBlockedFor($ip)) > 0) {
+            throw new HttpException(429, 'Muitas tentativas a partir deste IP. Tente novamente em ' . (int) ceil($wait / 60) . ' min.');
+        }
+        $code = (string) $req->input('code', '');
+        if (strlen($code) > 64) {
+            throw new HttpException(422, 'Código inválido.');
+        }
+        $user = $this->db()->one(
+            'SELECT id, email, name, role, is_active, session_version, (locked_until IS NOT NULL AND locked_until > now()) AS locked
+               FROM users WHERE id = :id',
+            ['id' => $p['uid']]
+        );
+        if (!$user || !$user['is_active'] || $user['locked'] || (int) $user['session_version'] !== (int) $p['sv']) {
+            unset($_SESSION['mfa_pending']);
+            throw new HttpException(409, 'Não foi possível concluir o login. Entre novamente.', ['restart' => true]);
+        }
+        $method = TwoFactor::make()->verify((int) $user['id'], $code);
+        if ($method === null) {
+            $limiter->record($ip, (string) $p['email'], false);
+            $limiter->accountFailure((int) $user['id']);
+            Audit::log($req, (int) $user['id'], 'auth.mfa_failed', 'user', $user['id']);
+            SecurityLog::authFailure($ip, (string) $p['email'], 'bad_2fa_code');
+            $_SESSION['mfa_pending']['tries'] = (int) $p['tries'] + 1;
+            if ($_SESSION['mfa_pending']['tries'] >= self::MFA_MAX_TRIES) {
+                unset($_SESSION['mfa_pending']);
+                throw new HttpException(409, 'Código incorreto várias vezes. Entre novamente.', ['restart' => true]);
+            }
+            throw new HttpException(401, 'Código inválido ou já utilizado.');
+        }
+        unset($_SESSION['mfa_pending']);
+        $this->completeLogin($req, $user, $ip, (string) $p['email'], $method);
+        $out = ['ok' => true, 'redirect' => (string) $p['next']];
+        if ($method === 'recovery') {
+            $left = TwoFactor::make()->remainingRecoveryCodes((int) $user['id']);
+            $out['message'] = "Código de recuperação usado. Restam $left.";
+            if ($left <= 3) {
+                $out['redirect'] = '/account/security?low_codes=1';
+            }
+        }
+        Response::json($out);
+    }
+
+    private function completeLogin(Request $req, array $user, string $ip, string $email, string $method): void
+    {
+        $limiter = new RateLimiter($this->db());
         $limiter->record($ip, $email, true);
         $limiter->accountSuccess((int) $user['id'], $ip);
         Auth::login($user);
-        Audit::log($req, (int) $user['id'], 'auth.login', 'user', $user['id']);
-        Response::json(['ok' => true, 'redirect' => self::safeNext((string) $req->input('next', ''))]);
+        Audit::log($req, (int) $user['id'], 'auth.login', 'user', $user['id'], ['method' => $method]);
+        SecurityLog::event('login success', $ip, $email);
     }
 
     public function logout(Request $req): void

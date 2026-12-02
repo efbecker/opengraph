@@ -7,3 +7,4 @@
 /tools/frontend-build/node_modules/
 .DS_Store
 *.swp
+/storage/cache/

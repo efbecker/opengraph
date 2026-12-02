@@ -1,0 +1,13 @@
+# Installed by install.sh. Collects host security facts (apt updates, fail2ban,
+# firewall, open ports) for Admin -> "Segurança e Atualizações".
+[Unit]
+Description=OpenGraph: coleta de status de segurança do servidor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php __APP_DIR__/bin/host-status.php
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true

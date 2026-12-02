@@ -23,6 +23,7 @@ if (login) {
     withLoading(login.querySelector('button[type=submit]'), async () => {
       try {
         const r = await post('/api/auth/login', formData(login), { noRedirect: true });
+        if (r.mfa_required) return showMfa(r.csrf);
         location.href = r.redirect || '/dashboards';
       } catch (err) {
         showError(login, err.message);
@@ -30,6 +31,45 @@ if (login) {
         login.querySelector('[name=password]').focus();
       }
     });
+  });
+}
+
+// Second step: TOTP / recovery code. The server rotated the session (and CSRF token).
+const mfa = $('#mfa-form');
+function showMfa(csrf) {
+  if (csrf) document.querySelector('meta[name="csrf-token"]')?.setAttribute('content', csrf);
+  login.hidden = true;
+  $('#forgot-link').hidden = true;
+  mfa.hidden = false;
+  mfa.querySelector('[name=code]').focus();
+}
+if (mfa) {
+  mfa.addEventListener('submit', (e) => {
+    e.preventDefault();
+    showError(mfa, '');
+    const input = mfa.querySelector('[name=code]');
+    if (!input.value.trim()) return showError(mfa, 'Informe o código.');
+    withLoading(mfa.querySelector('button[type=submit]'), async () => {
+      try {
+        const r = await post('/api/auth/mfa', { code: input.value.trim() }, { noRedirect: true });
+        location.href = r.redirect || '/dashboards';
+      } catch (err) {
+        if (err.body?.restart) {
+          showError(login, err.message);
+          mfa.hidden = true; login.hidden = false; $('#forgot-link').hidden = false;
+          login.querySelector('[name=password]').value = '';
+          login.querySelector('[name=password]').focus();
+          return;
+        }
+        showError(mfa, err.message);
+        input.value = '';
+        input.focus();
+      }
+    });
+  });
+  // Auto-submit as soon as 6 digits are typed/pasted.
+  mfa.querySelector('[name=code]').addEventListener('input', (e) => {
+    if (/^\d{6}$/.test(e.target.value.trim())) mfa.requestSubmit();
   });
 }
 

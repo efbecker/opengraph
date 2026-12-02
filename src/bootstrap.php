@@ -14,6 +14,10 @@ define('OG_ENV_FILE', getenv('OPENGRAPH_ENV_FILE') ?: OG_ROOT . '/config/.env');
 
 Env::load(OG_ENV_FILE);
 
+// Root-owned state written by install.sh and the host timers (release.json,
+// host-status.json, backup-status.json). Read-only for the web server.
+define('OG_STATE_DIR', getenv('OPENGRAPH_STATE_DIR') ?: '/var/lib/opengraph');
+
 // Behind Cloudflare / a reverse proxy: trust X-Forwarded-Proto / CF-Visitor / client IP
 // only from configured proxies (see install.sh --behind-proxy).
 \OpenGraph\Core\ProxyTrust::apply();

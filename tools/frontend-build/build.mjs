@@ -13,6 +13,7 @@ const pkgVersion = (p) => JSON.parse(readFileSync(`${nm}/${p}/package.json`, 'ut
 mkdirSync(`${out}/echarts`, { recursive: true });
 mkdirSync(`${out}/gridstack`, { recursive: true });
 mkdirSync(`${out}/codemirror`, { recursive: true });
+mkdirSync(`${out}/qrcode`, { recursive: true });
 
 cpSync(`${nm}/echarts/dist/echarts.min.js`, `${out}/echarts/echarts.min.js`);
 cpSync(`${nm}/echarts/LICENSE`, `${out}/echarts/LICENSE`);
@@ -20,6 +21,8 @@ cpSync(`${nm}/gridstack/dist/gridstack-all.js`, `${out}/gridstack/gridstack-all.
 cpSync(`${nm}/gridstack/dist/gridstack.min.css`, `${out}/gridstack/gridstack.min.css`);
 cpSync(`${nm}/gridstack/dist/gridstack-all.js.LICENSE.txt`, `${out}/gridstack/gridstack-all.js.LICENSE.txt`);
 cpSync(`${nm}/gridstack/LICENSE`, `${out}/gridstack/LICENSE`);
+// QR code for the 2FA (TOTP) enrolment screen; MIT licence header is kept in the file.
+cpSync(`${nm}/qrcode-generator/dist/qrcode.mjs`, `${out}/qrcode/qrcode.mjs`);
 
 const entry = `
 import { EditorView, basicSetup } from 'codemirror';
@@ -43,5 +46,6 @@ writeFileSync(`${out}/VERSIONS.json`, JSON.stringify({
   echarts: pkgVersion('echarts'),
   gridstack: pkgVersion('gridstack'),
   codemirror: pkgVersion('codemirror'),
+  'qrcode-generator': pkgVersion('qrcode-generator'),
 }, null, 2) + '\n');
 console.log('vendor assets written to', out);

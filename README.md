@@ -23,7 +23,10 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 ├── storage/{sessions,logs}/      # (www-data, 0750) sessões PHP
 ├── bin/
 │   ├── migrate.php               # aplica migrations pendentes (CLI)
-│   └── create-admin.php          # cria/recupera Super Admin (CLI de emergência)
+│   ├── create-admin.php          # cria/recupera Super Admin (CLI de emergência)
+│   ├── reset-2fa.php             # remove o 2FA de uma conta (CLI de emergência)
+│   ├── host-status.php           # (root, timer) atualizações do Debian, fail2ban, firewall → painel
+│   └── backup.php                # (root, timer) pg_dump diário + cópia do .env
 ├── public/                       # ÚNICO diretório exposto pelo Apache (DocumentRoot)
 │   ├── index.php                 # front controller + rotas + CSP
 │   └── assets/
@@ -67,6 +70,15 @@ O script baixa o código do GitHub por HTTPS (`codeload.github.com`, sem precisa
 | `--repo OWNER/NOME` | fork alternativo (padrão `efbecker/opengraph`) |
 | `--cert PEM --key PEM` | certificado TLS próprio (padrão: snakeoil) |
 | `--app-dir DIR` | destino (padrão `/var/www/opengraph`) |
+| `--behind-proxy` | atrás de Cloudflare/proxy (`--http-port N`, `--trusted-proxies`). Com `--cert/--key` (Origin Certificate) vira **Full (strict)** em 443 |
+| `--restrict-origin` | Apache só aceita conexões do proxy (Cloudflare); `--allow-cidr "192.168.0.0/24"` libera a rede local |
+| `--harden` | atalho para `--auto-updates --fail2ban --backup` |
+| `--auto-updates` | `unattended-upgrades` só com atualizações de segurança do Debian, sem reboot automático |
+| `--fail2ban` | fail2ban (nftables) para SSH e, sem proxy, para falhas de login do OpenGraph |
+| `--backup` | `pg_dump` diário às 02:30 + cópia do `config/.env` em `/var/backups/opengraph` (`--backup-keep 14`, `--backup-dir`); roda também antes de cada atualização |
+| `--no-…` | desliga a opção salva (`--no-restrict-origin`, `--no-backup`, `--no-behind-proxy`…) |
+
+As opções ficam salvas em `/etc/opengraph/install.conf`: depois da primeira execução, atualizar é só `curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash`.
 
 Para **atualizar**, rode o mesmo comando de novo. O código é substituído, mas `config/.env` e as sessões são preservados. O instalador aplica automaticamente as migrations novas quando o OpenGraph já está configurado (manualmente: `/setup` como Super Admin ou `sudo -u www-data php /var/www/opengraph/bin/migrate.php`).
 
@@ -129,6 +141,25 @@ Após a instalação, o `/setup` fica **bloqueado** e só reabre para **Super Ad
 | HTTP | CSP estrita (`script-src 'self'`), HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, TLS 1.2+ |
 | Apache | Só `public/` é servido; `.env`, `migrations/`, `src/`, `vendor/`, `config/`, dotfiles e `*.sql/*.sh/*.md` dão 403/404 |
 | Auditoria | `audit_logs` (login, falhas, CRUD, testes SMTP/Zabbix, import/export) |
+| 2FA | TOTP (RFC 6238, qualquer app autenticador) + 10 códigos de recuperação de uso único. Segredo cifrado com AES-256-GCM, cada código aceito uma vez. Obrigatório para administradores por padrão (configurável); admin pode "Resetar 2FA" de outro usuário; emergência: `sudo -u www-data php bin/reset-2fa.php EMAIL` |
+| PHP-FPM | `disable_functions` (exec, system, proc_open…), `open_basedir`, `allow_url_fopen/include=Off`, `expose_php=Off` |
+| Apache | `ServerTokens Prod`, sem `mod_status`, `mod_reqtimeout`, só os métodos GET/HEAD/POST/PUT/DELETE/OPTIONS |
+| Logs para fail2ban | falhas de login vão ao journald (`SYSLOG_IDENTIFIER=opengraph`): `OpenGraph login failure ip=… user=… reason=…` |
+
+### Painel "Segurança e Atualizações"
+
+Em **Administração → Segurança e Atualizações** (Super Admin): versão instalada × GitHub (lista dos commits novos e o comando de atualização), migrations pendentes, versões de PHP/Apache/PostgreSQL/OpenSSL/bibliotecas, pacotes do Debian com atualização (destacando as de segurança), reboot pendente, fail2ban, firewall, portas abertas, SSH, backup e um checklist de riscos (Cloudflare Flexible, acesso direto à origem, `APP_DEBUG`, permissões do `.env`, administradores sem 2FA, falhas de login…).
+
+O servidor web não roda `apt` nem lê o estado do sistema: os dados do host vêm de `/var/lib/opengraph/*.json`, gravados como root pelos timers `opengraph-host-status` (a cada 6 h) e `opengraph-backup` (diário).
+
+### O que fazer fora do OpenGraph
+
+1. **Cloudflare SSL "Full (strict)"** em vez de "Flexible": SSL/TLS → Origin Server → *Create Certificate*, salve em `/etc/ssl/opengraph/origin.pem` e `origin.key` (chmod 600), rode o instalador com `--behind-proxy --cert … --key … --restrict-origin`, redirecione a porta **443** no roteador e mude o modo para Full (strict). Ative também *Always Use HTTPS*.
+2. **Roteador/NAT:** exponha só a porta do OpenGraph. Nunca o SSH (22) nem o PostgreSQL (5432).
+3. **Cloudflare WAF:** regra de *Rate Limiting* para `/api/auth/login` e, se quiser, *Cloudflare Access* na frente de `/admin` e `/setup`.
+4. **SSH:** login por chave, `PasswordAuthentication no`, `PermitRootLogin no`.
+5. **Backups fora do servidor:** copie `/var/backups/opengraph` (inclui o `.env` com a `APP_KEY`) para outro lugar.
+6. **Reboot** quando o painel indicar "Reinicialização pendente" (kernel/bibliotecas).
 
 ## 4. RBAC multi-tenant
 

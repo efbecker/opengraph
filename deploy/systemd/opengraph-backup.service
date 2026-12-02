@@ -1,0 +1,14 @@
+# Installed by install.sh --backup. Daily pg_dump + copy of config/.env.
+[Unit]
+Description=OpenGraph: backup do banco de dados
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php __APP_DIR__/bin/backup.php --dir __BACKUP_DIR__ --keep __BACKUP_KEEP__
+ExecStartPost=-/usr/bin/php __APP_DIR__/bin/host-status.php --no-apt-update
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=true
+UMask=0077

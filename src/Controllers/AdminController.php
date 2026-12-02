@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OpenGraph\Controllers;
 
 use OpenGraph\Auth\Auth;
+use OpenGraph\Auth\TwoFactor;
 use OpenGraph\Core\Audit;
 use OpenGraph\Core\HttpException;
 use OpenGraph\Core\Request;
@@ -97,6 +98,7 @@ final class AdminController extends Controller
         $rows = $this->db()->all(
             "SELECT u.id, u.email, u.name, u.role, u.is_active, u.last_login_at, host(u.last_login_ip) AS last_login_ip,
                     u.failed_logins, (u.locked_until > now()) AS locked, u.created_at,
+                    ((to_jsonb(u) ->> 'totp_enabled_at') IS NOT NULL) AS mfa_enabled,
                     COALESCE(array_to_json(array_agg(ut.tenant_id) FILTER (WHERE ut.tenant_id IS NOT NULL)), '[]') AS tenant_ids
                FROM users u LEFT JOIN user_tenants ut ON ut.user_id = u.id
               GROUP BY u.id ORDER BY u.name"
@@ -216,6 +218,21 @@ final class AdminController extends Controller
         $this->assertManageable($actor, $id);
         $this->db()->run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = :id', ['id' => $id]);
         Audit::log($req, (int) $actor['id'], 'user.unlock', 'user', $id);
+        Response::json(['ok' => true]);
+    }
+
+    /** Removes a user's 2FA (lost phone + lost recovery codes). The user re-enrols at next login. */
+    public function resetTwoFactor(Request $req): void
+    {
+        $actor = Auth::requireRole($req, 'super_admin', 'client_admin');
+        Session::verifyCsrf($req);
+        $id = $req->intParam('id');
+        if ($id === (int) $actor['id']) {
+            throw new HttpException(422, 'Use "Segurança da conta" para gerenciar o seu próprio 2FA.');
+        }
+        $target = $this->assertManageable($actor, $id);
+        TwoFactor::make()->disable($id, true);
+        Audit::log($req, (int) $actor['id'], 'user.2fa_reset', 'user', $id, ['email' => $target['email']]);
         Response::json(['ok' => true]);
     }
 

@@ -300,3 +300,31 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-radius
 .color-field { display: flex; gap: .5rem; align-items: center; }
 .color-field input[type=color] { width: 44px; height: 36px; padding: 2px; flex: none; }
 @media (max-width: 640px) { .branding-card { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- security / 2FA */
+.page.narrow { max-width: 860px; }
+a.dropdown-item { text-decoration: none; }
+.alert.warn { color: #fde68a; background: rgba(245, 158, 11, .1); border-color: rgba(245, 158, 11, .4); }
+hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
+.row-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .5rem; }
+.otp-input { font-size: 1.25rem; letter-spacing: .25em; text-align: center; }
+.qr-box { background: #fff; display: block; width: fit-content; padding: .4rem; border-radius: 8px; margin: .6rem 0; line-height: 0; }
+.qr-box svg { width: 200px; height: 200px; }
+.secret-key { font-size: 1.05rem; word-break: break-all; user-select: all; }
+.steps-list { padding-left: 1.2rem; } .steps-list li { margin: .8rem 0; }
+.recovery-list { height: auto; max-width: 260px; font-size: 1rem; line-height: 1.7; user-select: all; }
+.sec-summary { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
+.sec-summary .stat { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: .5rem 1rem; min-width: 110px; }
+.sec-summary .stat b { display: block; font-size: 1.6rem; line-height: 1.1; }
+.sec-summary .stat span { color: var(--muted); font-size: .8rem; }
+.sec-summary .stat.bad b { color: var(--err); } .sec-summary .stat.warnish b { color: var(--warn); } .sec-summary .stat.good b { color: var(--ok); }
+.sec-summary .btn { margin-left: auto; }
+#tab-body .card + .card { margin-top: 1rem; }
+.sec-area { margin: 1.1rem 0 .3rem; color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.sec-checks { list-style: none; margin: 0; padding: 0; }
+.sec-check { display: grid; grid-template-columns: 78px 1fr; gap: .6rem; align-items: start; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+.sec-check .pill { justify-self: start; }
+.sec-fix { margin-top: .2rem; color: #cbd5e1; }
+.sec-fix .mono { word-break: break-all; }
+.commit-list { margin: .4rem 0 .8rem; padding-left: 1.1rem; max-height: 260px; overflow: auto; }
+.commit-list li { margin: .2rem 0; }

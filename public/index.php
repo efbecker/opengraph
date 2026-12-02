@@ -6,10 +6,13 @@ declare(strict_types=1);
  */
 
 use OpenGraph\Auth\Auth;
+use OpenGraph\Auth\TwoFactor;
+use OpenGraph\Controllers\AccountController;
 use OpenGraph\Controllers\AdminController;
 use OpenGraph\Controllers\AuthController;
 use OpenGraph\Controllers\BrandingController;
 use OpenGraph\Controllers\DashboardController;
+use OpenGraph\Controllers\SecurityController;
 use OpenGraph\Controllers\SetupController;
 use OpenGraph\Controllers\ZabbixController;
 use OpenGraph\Core\Env;
@@ -61,6 +64,15 @@ if (!Env::isInstalled() && !str_starts_with($req->path, '/setup')) {
     Response::redirect('/setup');
 }
 
+// 2FA policy: a signed-in user who must enrol may only reach the enrolment screen.
+if (Env::isInstalled() && !str_starts_with($req->path, '/setup') && ($cu = Auth::user()) && TwoFactor::mustEnroll($cu)
+    && !in_array($req->path, AccountController::ENROLL_ALLOWED, true)) {
+    if ($req->isApi()) {
+        Response::json(['error' => 'Configure a verificação em duas etapas para continuar.', 'redirect' => '/account/security?enroll=1'], 403);
+    }
+    Response::redirect('/account/security?enroll=1&next=' . rawurlencode($req->path));
+}
+
 $r = new Router();
 $setup = new SetupController();
 $auth = new AuthController();
@@ -68,6 +80,8 @@ $admin = new AdminController();
 $dash = new DashboardController();
 $zbx = new ZabbixController();
 $brand = new BrandingController();
+$account = new AccountController();
+$security = new SecurityController();
 
 // Setup wizard
 $r->get('/setup', [$setup, 'page']);
@@ -84,6 +98,7 @@ $r->get('/reset-password', [$auth, 'resetPage']);
 $r->get('/dashboards', [$dash, 'listPage']);
 $r->get('/d/{uid}', [$dash, 'viewPage']);
 $r->get('/admin', [$admin, 'page']);
+$r->get('/account/security', [$account, 'page']);
 
 // Auth API
 $r->post('/api/auth/login', [$auth, 'login']);
@@ -91,7 +106,13 @@ $r->post('/api/auth/logout', [$auth, 'logout']);
 $r->post('/api/auth/forgot', [$auth, 'forgot']);
 $r->post('/api/auth/reset', [$auth, 'reset']);
 $r->get('/api/me', [$auth, 'me']);
+$r->post('/api/auth/mfa', [$auth, 'mfa']);
 $r->post('/api/me/password', [$auth, 'changePassword']);
+$r->get('/api/me/2fa', [$account, 'status']);
+$r->post('/api/me/2fa/setup', [$account, 'setup']);
+$r->post('/api/me/2fa/enable', [$account, 'enable']);
+$r->post('/api/me/2fa/recovery-codes', [$account, 'recoveryCodes']);
+$r->post('/api/me/2fa/disable', [$account, 'disable']);
 
 // Admin API
 $r->get('/api/tenants', [$admin, 'tenants']);
@@ -106,7 +127,13 @@ $r->post('/api/users/{id}/unlock', [$admin, 'unlockUser']);
 $r->get('/api/smtp', [$admin, 'smtp']);
 $r->put('/api/smtp', [$admin, 'saveSmtp']);
 $r->post('/api/smtp/test', [$admin, 'testSmtp']);
+$r->post('/api/users/{id}/reset-2fa', [$admin, 'resetTwoFactor']);
 $r->get('/api/audit', [$admin, 'audit']);
+
+// Security & updates (Super Admin)
+$r->get('/api/security/status', [$security, 'status']);
+$r->get('/api/security/updates', [$security, 'updates']);
+$r->put('/api/security/settings', [$security, 'saveSettings']);
 
 // Branding (Super Admin)
 $r->get('/api/branding', [$brand, 'show']);
