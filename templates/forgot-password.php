@@ -5,7 +5,7 @@ $scripts = ['js/pages/auth.js'];
 include __DIR__ . '/partials/head.php';
 ?>
 <main class="auth-card">
-  <div class="auth-brand"><img src="/assets/img/logo.svg" alt="" width="34" height="34"> OpenGraph</div>
+  <?php include __DIR__ . '/partials/auth-brand.php'; ?>
   <h2>Recuperar senha</h2>
   <p class="muted">Informe seu e-mail. Se ele estiver cadastrado, enviaremos um link válido por 30 minutos.</p>
   <form id="forgot-form" class="form" novalidate>

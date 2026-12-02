@@ -6,7 +6,7 @@ $scripts = ['js/pages/auth.js'];
 include __DIR__ . '/partials/head.php';
 ?>
 <main class="auth-card">
-  <div class="auth-brand"><img src="/assets/img/logo.svg" alt="" width="34" height="34"> OpenGraph</div>
+  <?php include __DIR__ . '/partials/auth-brand.php'; ?>
   <h2>Definir nova senha</h2>
   <?php if (!$valid): ?>
     <div class="alert error">Este link é inválido, já foi usado ou expirou.</div>

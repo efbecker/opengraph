@@ -68,7 +68,7 @@ O script baixa o código do GitHub por HTTPS (`codeload.github.com`, sem precisa
 | `--cert PEM --key PEM` | certificado TLS próprio (padrão: snakeoil) |
 | `--app-dir DIR` | destino (padrão `/var/www/opengraph`) |
 
-Para **atualizar**, rode o mesmo comando de novo. O código é substituído, mas `config/.env` e as sessões são preservados. Depois aplique migrations novas em `/setup` (Super Admin) ou com `sudo -u www-data php /var/www/opengraph/bin/migrate.php`.
+Para **atualizar**, rode o mesmo comando de novo. O código é substituído, mas `config/.env` e as sessões são preservados. O instalador aplica automaticamente as migrations novas quando o OpenGraph já está configurado (manualmente: `/setup` como Super Admin ou `sudo -u www-data php /var/www/opengraph/bin/migrate.php`).
 
 > Prefere revisar antes de executar? `curl -fsSLO https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh && less install.sh && sudo bash install.sh --domain noc.exemplo.com`
 
@@ -174,6 +174,8 @@ og.getSeverityColor(p)  og.getSeverityName(p)  og.sparkline(hist, w, h)  og.time
 | GET/POST/PUT/DELETE | `/api/dashboards[/{id}]`, `/export`, `/import`, POST `/{id}/data` | conforme tenant |
 | POST/PUT/DELETE | `/api/dashboards/{id}/widgets`, `/api/widgets/{id}` | Super/Client Admin |
 | GET | `/api/audit` | Super/Client Admin |
+| GET/PUT, POST/DELETE | `/api/branding`, `/api/branding/{logo\|favicon\|login_banner}` (upload multipart) | Super Admin |
+| GET | `/branding/{logo\|favicon\|login_banner}` (imagem gravada no banco) | público |
 
 ## 7. Desenvolvimento
 

@@ -8,6 +8,7 @@ declare(strict_types=1);
 use OpenGraph\Auth\Auth;
 use OpenGraph\Controllers\AdminController;
 use OpenGraph\Controllers\AuthController;
+use OpenGraph\Controllers\BrandingController;
 use OpenGraph\Controllers\DashboardController;
 use OpenGraph\Controllers\SetupController;
 use OpenGraph\Controllers\ZabbixController;
@@ -42,6 +43,11 @@ if ($isSandbox) {
     exit;
 }
 
+// Branding images (logo, favicon, login banner): public, stored in the DB, no session.
+if ($req->method === 'GET' && preg_match('#^/branding/([a-z_]+)$#', $req->path, $bm)) {
+    BrandingController::serve($bm[1]);
+}
+
 header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'; object-src 'none'");
 header('X-Frame-Options: SAMEORIGIN');
 
@@ -61,6 +67,7 @@ $auth = new AuthController();
 $admin = new AdminController();
 $dash = new DashboardController();
 $zbx = new ZabbixController();
+$brand = new BrandingController();
 
 // Setup wizard
 $r->get('/setup', [$setup, 'page']);
@@ -100,6 +107,12 @@ $r->get('/api/smtp', [$admin, 'smtp']);
 $r->put('/api/smtp', [$admin, 'saveSmtp']);
 $r->post('/api/smtp/test', [$admin, 'testSmtp']);
 $r->get('/api/audit', [$admin, 'audit']);
+
+// Branding (Super Admin)
+$r->get('/api/branding', [$brand, 'show']);
+$r->put('/api/branding', [$brand, 'saveSettings']);
+$r->post('/api/branding/{kind}', [$brand, 'upload']);
+$r->delete('/api/branding/{kind}', [$brand, 'remove']);
 
 // Zabbix
 $r->get('/api/zabbix/connections', [$zbx, 'list']);
