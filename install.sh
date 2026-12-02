@@ -9,6 +9,10 @@
 #   sudo ./install.sh --domain noc.example.com [--with-local-db] [--app-dir /var/www/opengraph]
 #                     [--cert /path/fullchain.pem --key /path/privkey.pem] [--ref main] [--force]
 #
+# Atrás de Cloudflare / proxy reverso / NAT (TLS terminado no proxy, origem em HTTP):
+#   ... | sudo bash -s -- --domain noc.example.com --behind-proxy --http-port 8012
+#       [--trusted-proxies "CIDR,CIDR"]   (padrão: faixas da Cloudflare + loopback)
+#
 # Installs Apache2 + PHP-FPM 8.4 + extensions, deploys the code to APP_DIR with
 # least-privilege permissions, configures the Apache virtual host with security
 # headers and prints the one-time setup token for the web wizard (/setup).
@@ -30,6 +34,11 @@ else
   SRC_DIR=""
 fi
 TMP_SRC=""
+BEHIND_PROXY=0
+HTTP_PORT=80
+TRUSTED_PROXIES=""
+# Cloudflare published ranges (refreshed from cloudflare.com at install time when reachable).
+CF_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
 c_ok()   { printf '\033[1;32m✔\033[0m %s\n' "$*"; }
 c_info() { printf '\033[1;36m▶\033[0m %s\n' "$*"; }
@@ -41,6 +50,7 @@ usage() {
   cat <<'USAGE'
 Uso: install.sh [--domain FQDN] [--with-local-db] [--app-dir DIR] [--cert PEM --key PEM]
                 [--ref BRANCH|TAG] [--repo OWNER/NAME] [--force]
+                [--behind-proxy [--http-port N] [--trusted-proxies "CIDR,CIDR"]]
 One-liner: curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash -s -- --domain noc.example.com
 USAGE
   exit 0
@@ -55,6 +65,9 @@ while [[ $# -gt 0 ]]; do
     --key) SSL_KEY="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
     --ref) REF="$2"; shift 2 ;;
+    --behind-proxy) BEHIND_PROXY=1; shift ;;
+    --http-port) HTTP_PORT="$2"; shift 2 ;;
+    --trusted-proxies) TRUSTED_PROXIES="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) die "Opção desconhecida: $1" ;;
@@ -64,6 +77,8 @@ done
 [[ $EUID -eq 0 ]] || die "Execute como root (sudo ./install.sh)."
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "Domínio inválido: $DOMAIN"
 [[ "$APP_DIR" == /* ]] || die "--app-dir deve ser absoluto."
+[[ "$HTTP_PORT" =~ ^[0-9]+$ && "$HTTP_PORT" -ge 1 && "$HTTP_PORT" -le 65535 ]] || die "--http-port inválida: $HTTP_PORT"
+[[ -z "$TRUSTED_PROXIES" || "$TRUSTED_PROXIES" =~ ^[0-9A-Fa-f:./,\ ]+$ ]] || die "--trusted-proxies inválido."
 
 # ----------------------------------------------------------------------------- OS
 . /etc/os-release
@@ -158,13 +173,33 @@ c_info "Configurando Apache2…"
 a2dismod -q "php${PHPV}" mpm_prefork >/dev/null 2>&1 || true
 a2enmod -q mpm_event rewrite headers ssl proxy proxy_fcgi setenvif >/dev/null
 a2disconf -q "php${PHPV}-fpm" >/dev/null 2>&1 || true
-[[ -f "$SSL_CERT" && -f "$SSL_KEY" ]] || { make-ssl-cert generate-default-snakeoil --force-overwrite; }
-sed -e "s#__SERVER_NAME__#${DOMAIN}#g" \
-    -e "s#__APP_DIR__#${APP_DIR}#g" \
-    -e "s#__PHP_SOCK__#${PHP_SOCK}#g" \
-    -e "s#__SSL_CERT__#${SSL_CERT}#g" \
-    -e "s#__SSL_KEY__#${SSL_KEY}#g" \
-    "$APP_DIR/deploy/apache/opengraph.conf" > /etc/apache2/sites-available/opengraph.conf
+if [[ $BEHIND_PROXY -eq 1 ]]; then
+  # TLS terminated by Cloudflare/proxy: plain HTTP vhost, no redirect, trusted proxy list.
+  if [[ -z "$TRUSTED_PROXIES" ]]; then
+    LIVE="$( { curl -fsS --max-time 8 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 8 https://www.cloudflare.com/ips-v6; } 2>/dev/null | tr -s ' \n' ' ' || true)"
+    if [[ "$LIVE" =~ ^[0-9A-Fa-f:./\ ]+$ && ${#LIVE} -gt 50 ]]; then CF_RANGES="$LIVE"; fi
+    TRUSTED_PROXIES="127.0.0.1/32 ::1/128 ${CF_RANGES}"
+  fi
+  TRUSTED_PROXIES="$(echo "$TRUSTED_PROXIES" | tr ',' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')"
+  sed -e "s#__SERVER_NAME__#${DOMAIN}#g" \
+      -e "s#__APP_DIR__#${APP_DIR}#g" \
+      -e "s#__PHP_SOCK__#${PHP_SOCK}#g" \
+      -e "s#__HTTP_PORT__#${HTTP_PORT}#g" \
+      -e "s#__TRUSTED_PROXIES__#${TRUSTED_PROXIES}#g" \
+      "$APP_DIR/deploy/apache/opengraph-proxy.conf" > /etc/apache2/sites-available/opengraph.conf
+  # Port 80 is already declared in ports.conf; a second "Listen 80" would break Apache.
+  if grep -Eq "^[[:space:]]*Listen[[:space:]]+(0\.0\.0\.0:)?${HTTP_PORT}\b" /etc/apache2/ports.conf; then
+    sed -i "/^Listen ${HTTP_PORT}$/d" /etc/apache2/sites-available/opengraph.conf
+  fi
+else
+  [[ -f "$SSL_CERT" && -f "$SSL_KEY" ]] || { make-ssl-cert generate-default-snakeoil --force-overwrite; }
+  sed -e "s#__SERVER_NAME__#${DOMAIN}#g" \
+      -e "s#__APP_DIR__#${APP_DIR}#g" \
+      -e "s#__PHP_SOCK__#${PHP_SOCK}#g" \
+      -e "s#__SSL_CERT__#${SSL_CERT}#g" \
+      -e "s#__SSL_KEY__#${SSL_KEY}#g" \
+      "$APP_DIR/deploy/apache/opengraph.conf" > /etc/apache2/sites-available/opengraph.conf
+fi
 cat > /etc/apache2/conf-available/opengraph-security.conf <<'CONF'
 ServerTokens Prod
 ServerSignature Off
@@ -176,8 +211,13 @@ a2ensite -q opengraph >/dev/null
 apache2ctl configtest
 systemctl enable --now apache2 >/dev/null
 systemctl reload apache2
-c_ok "Virtual host https://${DOMAIN} ativo."
-[[ "$SSL_CERT" == *snakeoil* ]] && c_warn "Usando certificado autoassinado (snakeoil). Substitua com --cert/--key ou certbot --apache."
+if [[ $BEHIND_PROXY -eq 1 ]]; then
+  c_ok "Virtual host HTTP na porta ${HTTP_PORT} (atrás de proxy; HTTPS vem de X-Forwarded-Proto/CF-Visitor)."
+  c_info "Proxies confiáveis: $(echo "$TRUSTED_PROXIES" | wc -w) faixas (Cloudflare + loopback por padrão)."
+else
+  c_ok "Virtual host https://${DOMAIN} ativo."
+fi
+[[ $BEHIND_PROXY -eq 0 && "$SSL_CERT" == *snakeoil* ]] && c_warn "Usando certificado autoassinado (snakeoil). Substitua com --cert/--key ou certbot --apache."
 
 # ----------------------------------------------------------------------------- optional local DB
 DB_SUMMARY=""
