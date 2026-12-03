@@ -26,6 +26,26 @@ use OpenGraph\Core\Session;
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
+// Fallback for versioned assets when the web server has no rewrite for them
+// (Apache maps /assets/v/<build>/X to /assets/X itself; see asset()).
+if (preg_match('#^/assets/v/[A-Za-z0-9]{1,40}/((?:js|css|img|vendor)/[A-Za-z0-9._/-]+)$#', (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), $m)
+    && !str_contains($m[1], '..')) {
+    $file = __DIR__ . '/assets/' . $m[1];
+    $types = ['js' => 'text/javascript', 'mjs' => 'text/javascript', 'css' => 'text/css', 'svg' => 'image/svg+xml', 'png' => 'image/png',
+        'json' => 'application/json', 'woff2' => 'font/woff2', 'woff' => 'font/woff', 'map' => 'application/json'];
+    $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+    if (is_file($file) && isset($types[$ext])) {
+        header('Content-Type: ' . $types[$ext] . (in_array($ext, ['js', 'mjs', 'css'], true) ? '; charset=utf-8' : ''));
+        header('Cache-Control: public, max-age=31536000, immutable');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Length: ' . filesize($file));
+        readfile($file);
+        exit;
+    }
+    http_response_code(404);
+    exit;
+}
+
 $req = Request::fromGlobals();
 
 // Security headers (also set by Apache; duplicated here for other servers).

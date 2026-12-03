@@ -148,9 +148,46 @@ function e(mixed $v): string
     return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/**
+ * URL of a static asset under a build-specific prefix: /assets/v/<build>/js/app.js.
+ *
+ * Pages load ES modules that import each other by relative path (./admin-security.js),
+ * so a ?v= on the entry script alone left every imported module cached (browser and
+ * Cloudflare) with the old code after an update. With the build id in the PATH, every
+ * relative import inherits it. Apache maps /assets/v/<build>/X back to /assets/X
+ * (and public/index.php does the same as a fallback).
+ */
 function asset(string $path): string
 {
-    $file = OG_ROOT . '/public/assets/' . ltrim($path, '/');
-    $v = is_file($file) ? substr(md5((string) filemtime($file)), 0, 8) : OG_VERSION;
-    return '/assets/' . ltrim($path, '/') . '?v=' . $v;
+    return '/assets/v/' . asset_build() . '/' . ltrim($path, '/');
+}
+
+/** Short hash of the JS/CSS tree (names, sizes, mtimes): changes whenever any of them does. */
+function asset_build(): string
+{
+    static $build = null;
+    if ($build !== null) {
+        return $build;
+    }
+    $h = hash_init('sha1');
+    hash_update($h, OG_VERSION);
+    foreach (['js', 'css'] as $dir) {
+        $root = OG_ROOT . '/public/assets/' . $dir;
+        if (!is_dir($root)) {
+            continue;
+        }
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+        $files = [];
+        foreach ($it as $f) {
+            /** @var \SplFileInfo $f */
+            if ($f->isFile()) {
+                $files[$f->getPathname()] = $f->getSize() . ':' . $f->getMTime();
+            }
+        }
+        ksort($files);
+        foreach ($files as $name => $meta) {
+            hash_update($h, "$name|$meta\n");
+        }
+    }
+    return $build = substr(hash_final($h), 0, 10);
 }
