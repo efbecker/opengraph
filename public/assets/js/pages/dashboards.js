@@ -208,7 +208,7 @@ $('#btn-playlist').addEventListener('click', () => openBuilder());
 // ------------------------------------------------------------------ helpers (templates / Grafana import)
 let templatesCache = null;
 async function loadTemplates() {
-  if (!templatesCache) templatesCache = (await get('/api/dashboard-templates')).templates;
+  if (!templatesCache) templatesCache = await get('/api/dashboard-templates');
   return templatesCache;
 }
 
@@ -255,7 +255,7 @@ function variableInputs(vars) {
   return `<fieldset class="vars"><legend>Variáveis do dashboard</legend>${vars.map((v) => {
     const list = /grupo|group/i.test(v.name + v.label) ? 'dl-groups' : /host/i.test(v.name + v.label) ? 'dl-hosts' : '';
     return html`<label>${v.label} <input class="mono" data-var="${v.name}" value="${v.value === 'All' ? '/.*/' : v.value}"
-      ${raw(list ? `list="${list}"` : '')} placeholder="nome exato ou /regex/" autocomplete="off"></label>`;
+      ${raw(list ? `list="${list}"` : '')} placeholder="${v.kind === 'text' && !list ? 'valor' : 'nome exato ou /regex/'}" autocomplete="off"></label>`;
   }).join('')}<p class="hint">Use o nome exato do host group/host no Zabbix ou uma <code>/regex/</code>. <code>/.*/</code> = todos.</p></fieldset>
   <datalist id="dl-groups"></datalist><datalist id="dl-hosts"></datalist>`;
 }
@@ -273,11 +273,13 @@ async function runImport(payload) {
 
 $('#btn-new').addEventListener('click', async () => {
   let templates = [];
-  try { templates = await loadTemplates(); } catch (e) { toast(e.message, 'err'); }
+  let canManage = false;
+  try { ({ templates, can_manage: canManage } = await loadTemplates()); } catch (e) { toast(e.message, 'err'); }
   const m = modal({
     title: 'Novo dashboard',
     wide: false,
     body: html`<form class="form">
+      <div class="tpl-pick-head"><span class="muted small">Escolha um modelo</span>${raw(canManage ? '<a class="small" href="/admin#templates">Gerenciar modelos ↗</a>' : '')}</div>
       <div class="tpl-grid tpl-pick">
         <button type="button" class="tpl-card active" data-tpl=""><span class="ico">＋</span><b>Em branco</b><small>Comece do zero e adicione painéis.</small></button>
         ${raw(templates.map((t) => html`<button type="button" class="tpl-card" data-tpl="${t.id}"><span class="ico">${t.icon}</span><b>${t.title}</b><small>${t.description}</small></button>`).join(''))}
@@ -286,6 +288,7 @@ $('#btn-new').addEventListener('click', async () => {
       <label>Título <input name="title" required maxlength="200" placeholder="NOC — Core Network"></label>
       <label class="blank-only">Descrição <textarea name="description" rows="2"></textarea></label>
       <div class="tpl-only" hidden>
+        <p class="hint" style="margin-top:-.4rem">No título, <code>{cliente}</code> e as variáveis abaixo (ex.: <code>{host_group}</code>) são preenchidos automaticamente.</p>
         <label>Conexão Zabbix <select name="connection_id"></select></label>
         <div class="tpl-vars"></div>
       </div></form>`,
@@ -298,12 +301,13 @@ $('#btn-new').addEventListener('click', async () => {
     b.onclick = async () => {
       chosen = b.dataset.tpl;
       $$('[data-tpl]', f).forEach((x) => x.classList.toggle('active', x === b));
-      const t = templates.find((x) => x.id === chosen);
+      const t = templates.find((x) => String(x.id) === chosen);
       $('.tpl-only', f).hidden = !t;
       $('.blank-only', f).hidden = !!t;
       if (t) {
         if (!f.title.value || templates.some((x) => x.title === f.title.value)) f.title.value = t.title;
-        $('.tpl-vars', f).innerHTML = variableInputs(t.variables.map((v) => ({ ...v, value: v.value === '/.*/' ? '/.*/' : '' })));
+        // Grafana variables keep only "all" (/.*/): their stored value belongs to the client the dashboard was built for.
+        $('.tpl-vars', f).innerHTML = variableInputs(t.variables.map((v) => ({ ...v, value: v.kind === 'text' || v.value === '/.*/' ? v.value : '' })));
         if (!wired) { wired = true; await wireZabbixFields(f); } else { f.connection_id.dispatchEvent(new Event('change')); }
       }
     };

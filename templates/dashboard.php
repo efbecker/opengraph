@@ -25,6 +25,7 @@ include __DIR__ . '/partials/topbar.php';
     <button class="btn ghost sm" id="btn-kiosk" title="Modo NOC / TV Wall (F11)">⛶ TV</button>
     <span class="edit-controls" hidden>
       <button class="btn ghost sm" id="btn-export" title="Exportar JSON">⇩ JSON</button>
+      <button class="btn ghost sm" id="btn-save-tpl" hidden title="Salvar este dashboard como modelo (Administração → Modelos)">⧉ Salvar como modelo</button>
       <button class="btn ghost sm" id="btn-settings">⚙</button>
       <button class="btn ghost sm" id="btn-edit">✎ Editar</button>
       <button class="btn primary sm" id="btn-add-widget" hidden>+ Painel</button>

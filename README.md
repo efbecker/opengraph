@@ -211,6 +211,14 @@ og.getSeverityColor(p)  og.getSeverityName(p)  og.sparkline(hist, w, h)  og.time
 | **KPI Firewall Fortinet** | `/^Interface /`, `/^VPN IPsec: /`, `/^BGP Peer: /`, `/^VPN SSL: /`, `/^IPS: /` (template "Fortigate Master API") | grupo, host do FortiGate |
 | **Central de Alertas** | problemas ativos + histórico de eventos do período | grupo |
 
+#### Gerenciar modelos (Administração → Modelos)
+
+O Super Admin cria, edita (nome, ícone, descrição, conteúdo), duplica, ordena e exclui modelos, incluindo os três acima (que podem ser restaurados). Um modelo pode vir de um **JSON do Grafana** ou do **OpenGraph**, ou de um dashboard já montado: abra-o e use **⧉ Salvar como modelo** (como modelo novo ou nova versão de um existente).
+
+- **Variáveis**: escreva `{nome}` em qualquer lugar do modelo (título, código dos painéis, filtros do Zabbix). O valor é pedido em **+ Novo dashboard**; `{cliente}` é sempre o nome do cliente. **Trocar textos fixos por variáveis** troca, por exemplo, `VDC_POLLUX` por `{host_group}` em todo o modelo, para que um cliente nunca veja nomes de outro.
+- **Atualizações**: mudar o conteúdo ou as variáveis cria uma nova versão. Os dashboards criados a partir do modelo **não** mudam sozinhos: Super Admin e Client Admin veem o aviso no dashboard e escolhem **Aplicar atualização** (painéis refeitos com os mesmos valores e conexão; título mantido) ou **Manter como está**.
+- Client Admins criam dashboards a partir dos modelos. A tabela já prevê modelos próprios de cada cliente (`tenant_id`) para quando eles puderem criar/editar os seus.
+
 **Importar JSON** aceita também dashboards exportados do **Grafana** (datasource *alexanderzobnin-zabbix-datasource*):
 
 - **gapit-htmlgraphics-panel** roda sem alterações no runtime *HTML Graphics (Grafana)*: HTML/CSS em um shadow root (`htmlNode`), `onRender` a cada refresh, `onInit` uma vez, `data.series[].fields[]` (frames com `labels.item`, `config.displayNameFromDS`, `values`), `data.timeRange`, `codeData`/`customProperties`, `theme`, `getTemplateSrv()`.

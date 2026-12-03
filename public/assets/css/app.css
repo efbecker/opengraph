@@ -329,6 +329,33 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-radius
 .tpl-pick .tpl-card small { font-size: .78rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .form fieldset.vars { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .6rem .8rem .8rem; display: flex; flex-direction: column; gap: .6rem; margin: 0; }
 .form fieldset.vars legend { color: var(--muted); font-size: .8rem; padding: 0 .3rem; }
+.form fieldset.vars { min-width: 0; }
+.form fieldset.vars .hint { margin: 0; }
+.form fieldset.vars [data-add] { align-self: flex-start; }
+
+/* Dashboard templates (Administração → Modelos) */
+.tpl-admin-list { display: flex; flex-direction: column; gap: .5rem; }
+.tpl-admin-row { display: flex; align-items: center; gap: .9rem; padding: .7rem .9rem; background: linear-gradient(180deg, var(--panel), var(--bg-2)); border: 1px solid var(--line); border-radius: var(--radius); }
+.tpl-admin-row:hover { border-color: var(--line-2); }
+.tpl-order { display: flex; flex-direction: column; gap: .2rem; }
+.tpl-order .icon-btn { height: 1.4rem; }
+.tpl-admin-ico { font-size: 1.8rem; width: 2.4rem; text-align: center; flex: none; }
+.tpl-admin-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+.tpl-admin-info > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpl-badges { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.tpl-admin-actions { display: flex; gap: .35rem; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 760px) { .tpl-admin-row { flex-wrap: wrap; } .tpl-admin-actions { width: 100%; justify-content: flex-start; } }
+.tpl-icons { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: -.3rem; }
+.tpl-icons button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; width: 2rem; height: 2rem; cursor: pointer; font-size: 1rem; }
+.tpl-icons button:hover { border-color: var(--accent); }
+.tpl-icon-input { font-size: 1.2rem; text-align: center; }
+.tpl-var-row { display: flex; gap: .4rem; align-items: center; margin-bottom: .35rem; }
+.form .tpl-var-row input, .tpl-var-row input { flex: 1 1 0; min-width: 0; width: auto; }
+.tpl-editor code { background: var(--panel-2); padding: 0 .3rem; border-radius: 4px; }
+.tpl-update { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin: .6rem 1rem 0; padding: .6rem .9rem; border: 1px solid rgba(79, 209, 197, .45); background: rgba(79, 209, 197, .08); border-radius: var(--radius-sm); }
+.tpl-update span { flex: 1; min-width: 220px; }
+body.kiosk .tpl-update { display: none; }
+.tpl-pick-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: -.2rem; }
 .metric-row .query-field { display: flex; flex-direction: column; gap: .5rem; }
 .sdk-doc { font-size: .85rem; }
 .sdk-doc code { color: var(--accent); }

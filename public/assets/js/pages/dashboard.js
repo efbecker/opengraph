@@ -4,6 +4,7 @@ import { $, $$, esc, el, modal, toast, confirmDialog, withLoading, formData, htm
 import { initShell } from '../lib/shell.js';
 import { WidgetHost } from '../dashboard/widget-host.js';
 import { openWidgetEditor, pickTemplate } from '../dashboard/widget-editor.js';
+import { openSaveAsTemplate } from './admin-templates.js';
 
 initShell();
 
@@ -347,6 +348,28 @@ if (!EMBED && params.get('playlist')) {
   if (list.length) location.replace(`/tv?d=${list.join(',')}&interval=${Number(params.get('interval')) || 60}`);
 }
 
+// ------------------------------------------------------------------ template updates
+/** A newer version of the template this dashboard came from: the admin decides whether to apply it. */
+function templateBanner() {
+  const t = dash.template;
+  $('.tpl-update')?.remove();
+  if (!t || !t.update_available || EMBED) return;
+  const bar = el(html`<div class="tpl-update"><span>📦 O modelo <b>${t.title}</b> tem uma versão nova (v${t.latest}; este dashboard está na v${t.version}).</span>
+    <button class="btn primary sm" data-apply>Aplicar atualização</button><button class="btn ghost sm" data-dismiss>Manter como está</button></div>`);
+  $('.dash-main').prepend(bar);
+  bar.querySelector('[data-dismiss]').onclick = async () => {
+    try { await post(`/api/dashboards/${dashboardId}/template-update`, { action: 'dismiss' }); bar.remove(); toast('Ok, este dashboard fica como está. Você será avisado de novas versões.', 'ok'); } catch (e) { toast(e.message, 'err'); }
+  };
+  bar.querySelector('[data-apply]').onclick = async () => {
+    if (!(await confirmDialog(`Aplicar a versão ${t.latest} do modelo? Os painéis deste dashboard serão substituídos pelos do modelo (com os mesmos valores de variáveis e conexão usados na criação). Alterações feitas nos painéis deste dashboard serão perdidas; o título é mantido.`, { okText: 'Aplicar atualização', danger: false }))) return;
+    try {
+      const x = await post(`/api/dashboards/${dashboardId}/template-update`, { action: 'apply' });
+      try { sessionStorage.setItem('og-import-warnings', JSON.stringify(x.warnings || [])); } catch { /* ignore */ }
+      location.reload();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
   await loadGridStack();
@@ -384,6 +407,11 @@ async function boot() {
     $('#btn-settings').onclick = openSettings;
     $('#btn-export').onclick = () => { location.href = `/api/dashboards/${dashboardId}/export`; };
     if (params.get('edit') === '1') setEditing(true);
+    if (r.can_manage_templates) {
+      $('#btn-save-tpl').hidden = false;
+      $('#btn-save-tpl').onclick = () => openSaveAsTemplate(dash);
+    }
+    templateBanner();
   }
 
   syncUrl();

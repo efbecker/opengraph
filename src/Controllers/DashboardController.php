@@ -237,8 +237,10 @@ final class DashboardController extends Controller
                 'id' => (int) $d['id'], 'uid' => $d['uid'], 'title' => $d['title'], 'description' => $d['description'],
                 'tenant_id' => (int) $d['tenant_id'], 'tenant_name' => $tenant, 'settings' => $this->settings($d['settings']),
                 'updated_at' => $d['updated_at'],
+                'template' => $this->templateInfo($d, $u),
             ],
             'widgets' => $widgets,
+            'can_manage_templates' => TemplateController::canManage($u),
             'can_edit' => Auth::canEdit($u) && Auth::hasTenant($u, (int) $d['tenant_id']),
         ]);
     }
@@ -408,26 +410,7 @@ final class DashboardController extends Controller
     {
         $u = Auth::require($req);
         $d = $this->load($u, $req->intParam('id'));
-        $connNames = [];
-        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t', ['t' => $d['tenant_id']]) as $c) {
-            $connNames[(int) $c['id']] = $c['name'];
-        }
-        $widgets = [];
-        foreach ($this->db()->all('SELECT * FROM widgets WHERE dashboard_id = :d ORDER BY id', ['d' => $d['id']]) as $w) {
-            $row = $this->widgetRow($w);
-            foreach ($row['metrics'] as &$m) {
-                $m['connection_name'] = $connNames[(int) ($m['connection_id'] ?? 0)] ?? null;
-            }
-            unset($m, $row['id'], $row['uid']);
-            $widgets[] = $row;
-        }
-        $payload = [
-            'format' => 'opengraph-dashboard',
-            'version' => 1,
-            'exported_at' => gmdate('c'),
-            'dashboard' => ['title' => $d['title'], 'description' => $d['description'], 'settings' => $this->settings($d['settings'])],
-            'widgets' => $widgets,
-        ];
+        $payload = $this->exportPayload($d);
         $file = preg_replace('/[^A-Za-z0-9_-]+/', '-', $d['title']) . '.opengraph.json';
         header('Content-Disposition: attachment; filename="' . $file . '"');
         Audit::log($req, (int) $u['id'], 'dashboard.export', 'dashboard', $d['id'], [], (int) $d['tenant_id']);
@@ -441,96 +424,234 @@ final class DashboardController extends Controller
         $tenantId = $this->int($req, 'tenant_id');
         Auth::requireTenantEditor($u, $tenantId);
         $template = (string) $req->input('template', '');
-        $data = $template !== '' ? DashboardTemplates::load($template) : $req->input('data');
-        $conns = [];
-        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t ORDER BY id', ['t' => $tenantId]) as $c) {
-            $conns[mb_strtolower($c['name'])] = (int) $c['id'];
-        }
+        $conns = $this->tenantConnections($tenantId);
         $warnings = [];
-        $source = 'opengraph';
+        $tpl = null;
+        $params = null;
 
-        if (GrafanaImporter::isGrafana($data)) {
-            $source = $template !== '' ? 'template:' . $template : 'grafana';
-            $connId = (int) $req->input('connection_id', 0) ?: (reset($conns) ?: 0);
-            if (!$connId || !in_array($connId, $conns, true)) {
-                throw new HttpException(422, 'Selecione uma conexão Zabbix deste cliente (cadastre uma em Administração → Integrações Zabbix).');
+        if ($template !== '') {
+            $tpl = DashboardTemplates::find($template);
+            if ($tpl['tenant_id'] !== null && (int) $tpl['tenant_id'] !== $tenantId) {
+                throw new HttpException(404, 'Modelo de dashboard não encontrado.');
             }
+            $connId = $this->pickConnection($req, $conns);
             $vars = $req->input('variables', []);
-            $vars = is_array($vars) ? $vars : [];
-            if ($template !== '') {
-                foreach (GrafanaImporter::variables($data) as $v) {
-                    if (trim((string) ($vars[$v['name']] ?? $v['value'])) === '') {
-                        throw new HttpException(422, 'Preencha: ' . $v['label'] . '.', ['field' => $v['name']]);
-                    }
-                }
-            }
-            $importer = new GrafanaImporter();
-            $data = $importer->convert($data, $connId, $vars);
-            $warnings = $importer->warnings;
+            $vars = is_array($vars) ? array_filter($vars, 'is_scalar') : [];
+            $tenantName = (string) $this->db()->scalar('SELECT name FROM tenants WHERE id = :id', ['id' => $tenantId]);
+            $r = DashboardTemplates::instantiate($tpl, $connId, $vars, $tenantName);
+            $data = $r['data'];
+            $warnings = $r['warnings'];
             $title = trim((string) $req->input('title', ''));
             if ($title !== '') {
-                $data['dashboard']['title'] = mb_substr($title, 0, 190);
+                $data['dashboard']['title'] = DashboardTemplates::fill(['t' => $title], ['cliente' => $tenantName] + $vars)['t'];
             }
+            $params = ['connection_id' => $connId, 'variables' => (object) $vars];
+            $source = 'template:' . $tpl['id'];
             $suffix = '';
-        } elseif (!is_array($data) || ($data['format'] ?? '') !== 'opengraph-dashboard' || !is_array($data['dashboard'] ?? null)) {
-            throw new HttpException(422, 'Arquivo inválido: esperado JSON exportado pelo OpenGraph ou um dashboard do Grafana.');
         } else {
-            $suffix = ' (importado)';
+            $data = $req->input('data');
+            if (GrafanaImporter::isGrafana($data)) {
+                $connId = $this->pickConnection($req, $conns);
+                $vars = $req->input('variables', []);
+                $importer = new GrafanaImporter();
+                $data = $importer->convert($data, $connId, is_array($vars) ? $vars : []);
+                $warnings = $importer->warnings;
+                $source = 'grafana';
+                $suffix = '';
+            } elseif (!is_array($data) || ($data['format'] ?? '') !== 'opengraph-dashboard' || !is_array($data['dashboard'] ?? null)) {
+                throw new HttpException(422, 'Arquivo inválido: esperado JSON exportado pelo OpenGraph ou um dashboard do Grafana.');
+            } else {
+                $source = 'opengraph';
+                $suffix = ' (importado)';
+            }
         }
 
-        $result = $this->db()->transaction(function ($db) use ($data, $tenantId, $u, $conns, $suffix, &$warnings) {
+        $result = $this->db()->transaction(function ($db) use ($data, $tenantId, $u, $conns, $suffix, $tpl, $params, &$warnings) {
             $title = mb_substr(trim((string) ($data['dashboard']['title'] ?? 'Importado')), 0, 190) ?: 'Importado';
             $row = $db->one(
-                'INSERT INTO dashboards (tenant_id, title, description, settings, created_by, updated_by)
-                 VALUES (:t, :ti, :de, CAST(:s AS jsonb), :u, :u) RETURNING id, uid',
+                'INSERT INTO dashboards (tenant_id, title, description, settings, created_by, updated_by, template_id, template_version, template_params)
+                 VALUES (:t, :ti, :de, CAST(:s AS jsonb), :u, :u, :tid, :tv, CAST(:tp AS jsonb)) RETURNING id, uid',
                 [
                     't' => $tenantId, 'ti' => $title . $suffix, 'de' => mb_substr((string) ($data['dashboard']['description'] ?? ''), 0, 2000),
                     's' => json_encode($this->settings($data['dashboard']['settings'] ?? [])), 'u' => (int) $u['id'],
+                    'tid' => $tpl ? (int) $tpl['id'] : null, 'tv' => $tpl ? (int) $tpl['version'] : null,
+                    'tp' => $params ? json_encode($params) : null,
                 ]
             );
-            foreach (array_slice((array) ($data['widgets'] ?? []), 0, 200) as $w) {
-                if (!is_array($w)) {
-                    continue;
-                }
-                $metrics = [];
-                foreach ((array) ($w['metrics'] ?? []) as $m) {
-                    if (!is_array($m)) {
-                        continue;
-                    }
-                    $name = mb_strtolower((string) ($m['connection_name'] ?? ''));
-                    if ($name !== '' && isset($conns[$name])) {
-                        $m['connection_id'] = $conns[$name];
-                    } elseif (!in_array((int) ($m['connection_id'] ?? 0), $conns, true)) {
-                        if (!$conns) {
-                            $warnings[] = "Alias {$m['alias']}: nenhuma conexão Zabbix neste cliente.";
-                            continue;
-                        }
-                        $m['connection_id'] = reset($conns);
-                        $warnings[] = "Alias {$m['alias']}: conexão \"" . ($m['connection_name'] ?? '?') . '" não encontrada; usando a primeira conexão do cliente.';
-                    }
-                    $metrics[] = $m;
-                }
-                $db->run(
-                    'INSERT INTO widgets (dashboard_id, title, grid, metrics, code, options)
-                     VALUES (:d, :t, CAST(:g AS jsonb), CAST(:m AS jsonb), CAST(:c AS jsonb), CAST(:o AS jsonb))',
-                    [
-                        'd' => $row['id'], 't' => mb_substr((string) ($w['title'] ?? 'Painel'), 0, 200),
-                        'g' => json_encode(self::grid($w['grid'] ?? [])), 'm' => json_encode(self::sanitizeMetrics($metrics)),
-                        'c' => json_encode($this->code($w['code'] ?? [])), 'o' => json_encode(self::options($w['options'] ?? [])),
-                    ]
-                );
-            }
+            $this->insertWidgets($db, (int) $row['id'], (array) ($data['widgets'] ?? []), $conns, $warnings);
             return $row;
         });
         Audit::log($req, (int) $u['id'], 'dashboard.import', 'dashboard', $result['id'], ['source' => $source, 'warnings' => count($warnings)], $tenantId);
         Response::json(['ok' => true, 'id' => (int) $result['id'], 'uid' => $result['uid'], 'warnings' => array_values(array_unique($warnings))]);
     }
 
-    /** GET /api/dashboard-templates: built-in dashboards (Grafana JSON) and the variables they ask for. */
+    /** @return array<string,int> lower-case name => id */
+    private function tenantConnections(int $tenantId): array
+    {
+        $conns = [];
+        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t ORDER BY id', ['t' => $tenantId]) as $c) {
+            $conns[mb_strtolower($c['name'])] = (int) $c['id'];
+        }
+        return $conns;
+    }
+
+    private function pickConnection(Request $req, array $conns): int
+    {
+        $connId = (int) $req->input('connection_id', 0) ?: (reset($conns) ?: 0);
+        if (!$connId || !in_array($connId, $conns, true)) {
+            throw new HttpException(422, 'Selecione uma conexão Zabbix deste cliente (cadastre uma em Administração → Integrações Zabbix).');
+        }
+        return $connId;
+    }
+
+    /** Inserts imported widgets, mapping each metric to a connection of the client. */
+    private function insertWidgets($db, int $dashboardId, array $widgets, array $conns, array &$warnings): void
+    {
+        foreach (array_slice($widgets, 0, 200) as $w) {
+            if (!is_array($w)) {
+                continue;
+            }
+            $metrics = [];
+            foreach ((array) ($w['metrics'] ?? []) as $m) {
+                if (!is_array($m)) {
+                    continue;
+                }
+                $name = mb_strtolower((string) ($m['connection_name'] ?? ''));
+                if ($name !== '' && isset($conns[$name])) {
+                    $m['connection_id'] = $conns[$name];
+                } elseif (!in_array((int) ($m['connection_id'] ?? 0), $conns, true)) {
+                    if (!$conns) {
+                        $warnings[] = "Alias {$m['alias']}: nenhuma conexão Zabbix neste cliente.";
+                        continue;
+                    }
+                    $m['connection_id'] = reset($conns);
+                    $warnings[] = "Alias {$m['alias']}: conexão \"" . ($m['connection_name'] ?? '?') . '" não encontrada; usando a primeira conexão do cliente.';
+                }
+                $metrics[] = $m;
+            }
+            $db->run(
+                'INSERT INTO widgets (dashboard_id, title, grid, metrics, code, options)
+                 VALUES (:d, :t, CAST(:g AS jsonb), CAST(:m AS jsonb), CAST(:c AS jsonb), CAST(:o AS jsonb))',
+                [
+                    'd' => $dashboardId, 't' => mb_substr((string) ($w['title'] ?? 'Painel'), 0, 200),
+                    'g' => json_encode(self::grid($w['grid'] ?? [])), 'm' => json_encode(self::sanitizeMetrics($metrics)),
+                    'c' => json_encode($this->code($w['code'] ?? [])), 'o' => json_encode(self::options($w['options'] ?? [])),
+                ]
+            );
+        }
+    }
+
+    // -------------------------------------------------------------- templates
+
+    /** GET /api/dashboard-templates: templates the user can create dashboards from. */
     public function templates(Request $req): void
     {
         $u = Auth::requireRole($req, 'super_admin', 'client_admin');
-        Response::json(['templates' => DashboardTemplates::all()]);
+        Response::json([
+            'templates' => array_map(fn ($t) => DashboardTemplates::row($t), DashboardTemplates::visible($u)),
+            'can_manage' => TemplateController::canManage($u),
+        ]);
+    }
+
+    /** Template status of a dashboard (for the "update available" banner). */
+    private function templateInfo(array $d, array $u): ?array
+    {
+        if (empty($d['template_id'])) {
+            return null;
+        }
+        $t = $this->db()->one('SELECT id, title, version, deleted_at FROM dashboard_templates WHERE id = :id', ['id' => $d['template_id']]);
+        if (!$t) {
+            return null;
+        }
+        $current = (int) $t['version'];
+        $mine = (int) ($d['template_version'] ?? 0);
+        return [
+            'id' => (int) $t['id'], 'title' => $t['title'], 'version' => $mine, 'latest' => $current,
+            'update_available' => $t['deleted_at'] === null && $current > $mine && Auth::canEdit($u),
+        ];
+    }
+
+    /**
+     * POST /api/dashboards/{id}/template-update {action: apply|dismiss}
+     * apply: rebuilds the panels from the latest template version with the values used at
+     * creation (the title is kept); dismiss: stays as is and stops offering this version.
+     */
+    public function templateUpdate(Request $req): void
+    {
+        $u = Auth::requireRole($req, 'super_admin', 'client_admin');
+        Session::verifyCsrf($req);
+        $d = $this->load($u, $req->intParam('id'), true);
+        if (empty($d['template_id'])) {
+            throw new HttpException(422, 'Este dashboard não foi criado a partir de um modelo.');
+        }
+        $tpl = DashboardTemplates::find((int) $d['template_id']);
+        $action = (string) $req->input('action', 'apply');
+        if ($action === 'dismiss') {
+            $this->db()->run('UPDATE dashboards SET template_version = :v WHERE id = :id', ['v' => $tpl['version'], 'id' => $d['id']]);
+            Audit::log($req, (int) $u['id'], 'dashboard.template_dismiss', 'dashboard', $d['id'], ['template' => $tpl['id'], 'version' => (int) $tpl['version']], (int) $d['tenant_id']);
+            Response::json(['ok' => true]);
+        }
+        $tenantId = (int) $d['tenant_id'];
+        $conns = $this->tenantConnections($tenantId);
+        $params = self::jsonCol($d['template_params']) ?: [];
+        $vars = is_array($params['variables'] ?? null) ? $params['variables'] : [];
+        $override = $req->input('variables');
+        if (is_array($override)) {
+            $vars = array_filter($override, 'is_scalar') + $vars;
+        }
+        $connId = (int) ($params['connection_id'] ?? 0);
+        if (!in_array($connId, $conns, true)) {
+            $connId = (int) (reset($conns) ?: 0);
+        }
+        if (!$connId) {
+            throw new HttpException(422, 'Este cliente não tem conexão Zabbix cadastrada.');
+        }
+        $tenantName = (string) $this->db()->scalar('SELECT name FROM tenants WHERE id = :id', ['id' => $tenantId]);
+        $r = DashboardTemplates::instantiate($tpl, $connId, $vars, $tenantName);
+        $warnings = $r['warnings'];
+        $data = $r['data'];
+        $this->db()->transaction(function ($db) use ($d, $data, $conns, $tpl, $connId, $vars, $u, &$warnings) {
+            $db->run('DELETE FROM widgets WHERE dashboard_id = :d', ['d' => $d['id']]);
+            $this->insertWidgets($db, (int) $d['id'], (array) ($data['widgets'] ?? []), $conns, $warnings);
+            $db->run(
+                'UPDATE dashboards SET settings = CAST(:s AS jsonb), template_version = :v, template_params = CAST(:p AS jsonb), updated_by = :u WHERE id = :id',
+                ['s' => json_encode($this->settings($data['dashboard']['settings'] ?? [])), 'v' => $tpl['version'],
+                 'p' => json_encode(['connection_id' => $connId, 'variables' => (object) $vars]), 'u' => (int) $u['id'], 'id' => $d['id']]
+            );
+        });
+        Audit::log($req, (int) $u['id'], 'dashboard.template_apply', 'dashboard', $d['id'], ['template' => $tpl['id'], 'version' => (int) $tpl['version']], $tenantId);
+        Response::json(['ok' => true, 'warnings' => array_values(array_unique($warnings))]);
+    }
+
+    /** Dashboard in the OpenGraph export format (used by export and "save as template"). */
+    public function exportPayload(array $d): array
+    {
+        $connNames = [];
+        foreach ($this->db()->all('SELECT id, name FROM zabbix_connections WHERE tenant_id = :t', ['t' => $d['tenant_id']]) as $c) {
+            $connNames[(int) $c['id']] = $c['name'];
+        }
+        $widgets = [];
+        foreach ($this->db()->all('SELECT * FROM widgets WHERE dashboard_id = :d ORDER BY id', ['d' => $d['id']]) as $w) {
+            $row = $this->widgetRow($w);
+            foreach ($row['metrics'] as &$m) {
+                $m['connection_name'] = $connNames[(int) ($m['connection_id'] ?? 0)] ?? null;
+            }
+            unset($m, $row['id'], $row['uid']);
+            $widgets[] = $row;
+        }
+        return [
+            'format' => 'opengraph-dashboard',
+            'version' => 1,
+            'exported_at' => gmdate('c'),
+            'dashboard' => ['title' => $d['title'], 'description' => $d['description'], 'settings' => $this->settings($d['settings'])],
+            'widgets' => $widgets,
+        ];
+    }
+
+    /** Loads a dashboard for another controller (permission checked). */
+    public function loadFor(array $u, int $id): array
+    {
+        return $this->load($u, $id);
     }
 
     /** POST /api/dashboards/grafana-variables {data}: variables of an uploaded Grafana JSON (import form). */
