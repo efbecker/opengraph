@@ -6,6 +6,9 @@ import { initShell } from '../lib/shell.js';
 initShell();
 
 let state = { dashboards: [], tenants: [], canEdit: false, playlists: [] };
+// Client users only see their own client: no client filter or client tags for them.
+const multi = () => state.tenants.length > 1;
+const tag = (name, style = '') => (multi() ? html`<span class="tenant-tag" style="${style}">${name}</span>` : '');
 
 function render() {
   const tenantFilter = $('#filter-tenant').value;
@@ -18,7 +21,7 @@ function render() {
     return;
   }
   grid.innerHTML = list.map((d) => html`<article class="dash-card">
-      <span class="tenant-tag" style="align-self:flex-start">${d.tenant_name}</span>
+      ${raw(tag(d.tenant_name, 'align-self:flex-start'))}
       <h3><a class="stretched" href="/d/${d.uid}">${d.title}</a></h3>
       <p class="muted small" style="margin:0">${d.description || ''}</p>
       <div class="meta"><span>${d.widgets} painel(is)</span><span>${fmtDate(d.updated_at)}</span></div>
@@ -38,7 +41,7 @@ function renderPlaylists() {
       <button class="btn primary sm" data-play title="Abrir no TV Wall">▶</button>
       <div class="pl-info">
         <b>${p.name}</b>
-        <span class="muted small">${p.items.length} dashboard(s) · ${fmtSecs(p.default_interval)} cada · ${p.tenant_name || 'Vários clientes'}</span>
+        <span class="muted small">${p.items.length} dashboard(s) · ${fmtSecs(p.default_interval)} cada${multi() ? ` · ${p.tenant_name || 'Vários clientes'}` : ''}</span>
       </div>
       <div class="pl-actions">
         <button class="btn ghost sm" data-copy title="Copiar o link para abrir direto na TV">🔗 Link da TV</button>
@@ -81,7 +84,7 @@ function openBuilder(existing = null) {
       <section class="plb-col">
         <div class="plb-head"><b>Dashboards disponíveis</b></div>
         <div class="row gap">
-          <select class="sm" data-f-tenant><option value="">Todos os clientes</option>${state.tenants.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
+          <select class="sm" data-f-tenant ${multi() ? '' : 'hidden'}><option value="">Todos os clientes</option>${state.tenants.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
           <input class="sm" type="search" placeholder="Buscar…" data-f-text style="flex:1">
         </div>
         <div class="plb-avail" data-avail></div>
@@ -111,7 +114,7 @@ function openBuilder(existing = null) {
     const inList = new Set(items.map((it) => it.uid));
     const list = state.dashboards.filter((d) => (!t || String(d.tenant_id) === t) && (!q || `${d.title} ${d.tenant_name}`.toLowerCase().includes(q)));
     $m('[data-avail]').innerHTML = list.length ? list.map((d) => html`<button type="button" class="plb-item ${inList.has(d.uid) ? 'added' : ''}" data-add="${d.uid}">
-        <span class="plb-title">${d.title}</span><span class="tenant-tag">${d.tenant_name}</span>
+        <span class="plb-title">${d.title}</span>${raw(tag(d.tenant_name))}
         <span class="plb-plus">${inList.has(d.uid) ? '✓' : '+'}</span></button>`).join('')
       : '<p class="muted small">Nenhum dashboard.</p>';
     $$('[data-add]', $m('[data-avail]')).forEach((b) => { b.onclick = () => { items.push({ uid: b.dataset.add, interval: null }); renderAll(); }; });
@@ -130,7 +133,7 @@ function openBuilder(existing = null) {
       return html`<li class="plb-row" draggable="true" data-i="${i}">
         <span class="plb-grip" title="Arraste para reordenar">⋮⋮</span>
         <span class="plb-num">${i + 1}</span>
-        <span class="plb-name"><b>${d.title}</b><span class="muted small">${d.tenant_name}</span></span>
+        <span class="plb-name"><b>${d.title}</b>${raw(multi() ? html`<span class="muted small">${d.tenant_name}</span>` : '')}</span>
         <select class="sm" data-iv title="Tempo na tela">${raw(intervalOptions(it.interval, true))}</select>
         <button type="button" class="icon-btn" data-up title="Subir" ${i === 0 ? 'disabled' : ''}>↑</button>
         <button type="button" class="icon-btn" data-down title="Descer" ${i === items.length - 1 ? 'disabled' : ''}>↓</button>
@@ -186,6 +189,7 @@ async function load() {
   const [d, t] = await Promise.all([get('/api/dashboards'), get('/api/tenants')]);
   state = { ...state, dashboards: d.dashboards, tenants: t.tenants, canEdit: d.can_edit };
   const sel = $('#filter-tenant');
+  sel.hidden = !multi();
   sel.innerHTML = '<option value="">Todos os clientes</option>' + state.tenants.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
   $$('.editor-only').forEach((b) => { b.hidden = !state.canEdit; });
   $('#btn-playlist').disabled = !state.dashboards.length;
