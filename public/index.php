@@ -138,6 +138,8 @@ $r->get('/api/audit', [$admin, 'audit']);
 // Security & updates (Super Admin)
 $r->get('/api/security/status', [$security, 'status']);
 $r->get('/api/security/updates', [$security, 'updates']);
+$r->get('/api/security/self-update', [$security, 'selfUpdateStatus']);
+$r->post('/api/security/self-update', [$security, 'selfUpdate']);
 $r->put('/api/security/settings', [$security, 'saveSettings']);
 
 // Backups (Super Admin)

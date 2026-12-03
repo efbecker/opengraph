@@ -87,6 +87,107 @@ final class SecurityController extends Controller
         Response::json(['ok' => true]);
     }
 
+    // ------------------------------------------------------------------ update from the panel
+
+    /** Request older than this without the root service picking it up = service missing/stopped. */
+    private const UPDATE_PICKUP_TIMEOUT = 120;
+    private const UPDATE_MAX_CODE_TRIES = 5;
+
+    /**
+     * State of "Atualizar agora": the root runner (opengraph-update.service) writes
+     * update-status.json + update.log; this only reads them.
+     */
+    public function selfUpdateStatus(Request $req): void
+    {
+        $u = Auth::requireRole($req, 'super_admin');
+        Response::json(self::selfUpdateState() + ['has_2fa' => !empty($u['totp_enabled_at'])]);
+    }
+
+    /**
+     * Asks the root service to run install.sh. PHP can only create the request file:
+     * no parameter reaches root. Requires a fresh 2FA code from a Super Admin.
+     */
+    public function selfUpdate(Request $req): void
+    {
+        $u = Auth::requireRole($req, 'super_admin');
+        Session::verifyCsrf($req);
+        $st = self::selfUpdateState();
+        if (!$st['available']) {
+            throw new HttpException(409, 'A atualização pelo painel ainda não está instalada neste servidor. Rode o comando de atualização no servidor uma vez.');
+        }
+        if (in_array($st['state'], ['pending', 'running'], true)) {
+            throw new HttpException(409, 'Já existe uma atualização em andamento.');
+        }
+        if (empty($u['totp_enabled_at'])) {
+            throw new HttpException(403, 'Ative a verificação em duas etapas na sua conta para atualizar pelo painel.');
+        }
+        $tries = (int) ($_SESSION['update_code_tries'] ?? 0);
+        if ($tries >= self::UPDATE_MAX_CODE_TRIES) {
+            throw new HttpException(429, 'Muitas tentativas com código inválido. Saia e entre novamente.');
+        }
+        $code = preg_replace('/\s+/', '', (string) $req->input('code', '')) ?? '';
+        if (!preg_match('/^\d{6}$/', $code) || TwoFactor::make()->verify((int) $u['id'], $code) !== 'totp') {
+            $_SESSION['update_code_tries'] = $tries + 1;
+            Audit::log($req, (int) $u['id'], 'security.update_denied', 'security', null, ['reason' => 'bad_2fa_code']);
+            throw new HttpException(422, 'Código de verificação inválido ou já utilizado.');
+        }
+        unset($_SESSION['update_code_tries']);
+
+        $dir = OG_STATE_DIR . '/update-request';
+        $info = json_encode(['by' => (string) $u['email'], 'at' => gmdate('c')], JSON_UNESCAPED_SLASHES);
+        if (@file_put_contents("$dir/requested.json", $info . "\n", LOCK_EX) === false
+            || @file_put_contents("$dir/update.request", gmdate('c') . "\n") === false) {
+            throw new HttpException(500, "Não foi possível registrar o pedido em $dir (permissões).");
+        }
+        Audit::log($req, (int) $u['id'], 'security.update_requested', 'security', null, ['from' => self::readState('release.json')['commit'] ?? null]);
+        Response::json(['ok' => true] + self::selfUpdateState());
+    }
+
+    /** @return array<string,mixed> */
+    private static function selfUpdateState(): array
+    {
+        $status = self::readState('update-status.json');
+        $dir = OG_STATE_DIR . '/update-request';
+        $available = $status !== null && !empty($status['web_update']) && @is_dir($dir) && @is_writable($dir);
+        $requested = @is_file("$dir/requested.json") ? json_decode((string) @file_get_contents("$dir/requested.json"), true) : null;
+        $pendingSince = @is_file("$dir/update.request") ? (int) @filemtime("$dir/update.request") : 0;
+        $state = (string) ($status['state'] ?? 'idle');
+        if ($pendingSince > 0 && $state !== 'running') {
+            $state = 'pending';
+        }
+        $log = '';
+        $logFile = OG_STATE_DIR . '/update.log';
+        if (@is_file($logFile) && @is_readable($logFile)) {
+            $size = (int) @filesize($logFile);
+            $fh = @fopen($logFile, 'rb');
+            if ($fh) {
+                if ($size > 65536) {
+                    fseek($fh, -65536, SEEK_END);
+                }
+                $log = (string) stream_get_contents($fh);
+                fclose($fh);
+                // Strip terminal colours/cursor codes printed by install.sh.
+                $log = (string) preg_replace('/\e\[[0-9;?]*[A-Za-z]|\r/', '', $log);
+                $log = mb_convert_encoding($log, 'UTF-8', 'UTF-8');
+            }
+        }
+        return [
+            'available' => $available,
+            'state' => $state,
+            'stuck' => $state === 'pending' && time() - $pendingSince > self::UPDATE_PICKUP_TIMEOUT,
+            'pending_since' => $pendingSince ?: null,
+            'started_at' => $status['started_at'] ?? null ?: null,
+            'finished_at' => $status['finished_at'] ?? null ?: null,
+            'exit_code' => $status['exit_code'] ?? null,
+            'from_commit' => $status['from_commit'] ?? null ?: null,
+            'to_commit' => $status['to_commit'] ?? null ?: null,
+            'message' => $status['message'] ?? null,
+            'requested_by' => is_array($requested) ? ($requested['by'] ?? null) : null,
+            'requested_at' => is_array($requested) ? ($requested['at'] ?? null) : null,
+            'log' => $log,
+        ];
+    }
+
     // ------------------------------------------------------------------ updates (GitHub)
 
     public function updates(Request $req): void

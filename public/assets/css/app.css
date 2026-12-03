@@ -389,6 +389,9 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 .sec-fix .mono { word-break: break-all; }
 .commit-list { margin: .4rem 0 .8rem; padding-left: 1.1rem; max-height: 260px; overflow: auto; }
 .commit-list li { margin: .2rem 0; }
+.upd-row { display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; margin: .6rem 0; }
+.upd-log { height: 300px; }
+.upd-manual { margin-top: .6rem; }
 
 /* ---------------------------------------------------------------- backup */
 .form.backup-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .85rem 1rem; align-items: end; margin: .6rem 0 .9rem; }

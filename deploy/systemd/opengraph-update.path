@@ -1,0 +1,11 @@
+# Installed by install.sh. Fires opengraph-update.service when the admin panel
+# (PHP, www-data) asks for an update by creating the request file.
+[Unit]
+Description=OpenGraph: aguarda pedido de atualização feito pelo painel
+
+[Path]
+PathExists=__STATE_DIR__/update-request/update.request
+Unit=opengraph-update.service
+
+[Install]
+WantedBy=paths.target
