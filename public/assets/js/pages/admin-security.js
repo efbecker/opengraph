@@ -1,6 +1,6 @@
 // Admin → "Segurança e Atualizações" (Super Admin).
-import { get, put } from '../lib/api.js';
-import { $, esc, html, raw, toast, withLoading, fmtDate } from '../lib/ui.js';
+import { get, post, put } from '../lib/api.js';
+import { $, esc, html, raw, toast, withLoading, fmtDate, modal } from '../lib/ui.js';
 
 const LEVEL = {
   crit: ['err', 'Crítico'],
@@ -42,6 +42,107 @@ async function loadUpdates(box, refresh = false) {
   }
 }
 
+// ----------------------------------------------------------------- "Atualizar agora"
+let pollTimer = null;
+const UPD_STATE = {
+  idle: ['', 'pronto'],
+  pending: ['warn', 'aguardando o serviço'],
+  running: ['warn', 'atualizando…'],
+  ok: ['ok', 'última atualização concluída'],
+  failed: ['err', 'última atualização falhou'],
+};
+
+function shortSha(c) { return c ? String(c).slice(0, 7) : '?'; }
+
+function renderSelfUpdate(box, st, cmd) {
+  if (!st.available) {
+    box.innerHTML = html`<p class="small">A atualização pelo painel ainda não está instalada neste servidor. Rode o comando abaixo no servidor <b>uma última vez</b>; depois disso o botão <b>Atualizar agora</b> aparece aqui.</p>`;
+    return;
+  }
+  const busy = st.state === 'pending' || st.state === 'running';
+  const [cls, label] = UPD_STATE[st.state] || ['', st.state];
+  const when = st.state === 'running' ? `desde ${fmtDate(st.started_at)}`
+    : st.finished_at ? `em ${fmtDate(st.finished_at)}` : st.requested_at ? `pedido em ${fmtDate(st.requested_at)}` : '';
+  const change = st.from_commit && st.to_commit && st.state === 'ok'
+    ? (st.from_commit === st.to_commit ? ' · já estava na versão mais recente' : ` · ${shortSha(st.from_commit)} → ${shortSha(st.to_commit)}`) : '';
+  box.innerHTML = html`
+    <div class="upd-row">
+      <button class="btn primary" id="upd-run" ${raw(busy || !st.has_2fa ? 'disabled' : '')}>${busy ? 'Atualizando…' : 'Atualizar agora'}</button>
+      <span><span class="pill ${cls}">${label}</span> <small class="muted">${when}${st.requested_by ? ' · por ' + st.requested_by : ''}${change}</small></span>
+    </div>
+    ${raw(!st.has_2fa ? '<p class="hint">Para atualizar pelo painel, ative a verificação em duas etapas na sua conta (menu do usuário → Segurança da conta).</p>' : '')}
+    ${raw(st.stuck ? '<div class="alert warn">O pedido foi registrado, mas o serviço do servidor não o executou ainda. Verifique com <span class="mono">systemctl status opengraph-update.path</span> ou rode o comando abaixo no servidor.</div>' : '')}
+    ${raw(st.state === 'failed' ? html`<div class="alert error">${st.message || 'A atualização falhou.'} O OpenGraph continua na versão anterior ou parcialmente atualizado: veja o log e, se preciso, rode o comando abaixo no servidor.</div>` : '')}
+    ${raw(st.log ? html`<details ${raw(busy || st.state === 'failed' ? 'open' : '')}><summary class="small">Log da ${busy ? 'atualização em andamento' : 'última atualização'}</summary><pre class="console upd-log" id="upd-log">${st.log}</pre></details>` : '')}`;
+  const log = $('#upd-log');
+  if (log) log.scrollTop = log.scrollHeight;
+  const run = $('#upd-run');
+  if (run && !run.disabled) run.onclick = () => askCode(box, cmd);
+}
+
+function askCode(box, cmd) {
+  const m = modal({
+    title: 'Atualizar o OpenGraph',
+    body: html`<form class="form" id="upd-form">
+      <p>O servidor vai baixar a versão mais recente do GitHub e reinstalar com as mesmas opções (o banco é migrado automaticamente).
+        O site pode ficar indisponível por alguns segundos enquanto o PHP e o Apache reiniciam. Um backup antes é recomendado.</p>
+      <label>Código do app autenticador (2FA)
+        <input name="code" class="mono otp-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" required></label>
+    </form>`,
+    footer: '<button class="btn ghost" data-act="no">Cancelar</button><button class="btn primary" data-act="yes">Atualizar</button>',
+  });
+  const form = m.el.querySelector('#upd-form');
+  const send = (btn) => withLoading(btn, async () => {
+    try {
+      const st = await post('/api/security/self-update', { code: form.code.value.trim() });
+      m.close();
+      toast('Atualização solicitada. Acompanhe o log abaixo.', 'ok');
+      renderSelfUpdate(box, { ...st, has_2fa: true }, cmd);
+      startPolling(box, cmd);
+    } catch (e) { toast(e.message, 'err'); form.code.select(); }
+  });
+  const yes = m.el.querySelector('[data-act=yes]');
+  m.el.querySelector('[data-act=no]').onclick = () => m.close();
+  yes.onclick = () => send(yes);
+  form.onsubmit = (e) => { e.preventDefault(); send(yes); };
+}
+
+function startPolling(box, cmd) {
+  clearTimeout(pollTimer);
+  let wasBusy = true;
+  let misses = 0;
+  const tick = async () => {
+    if (!document.body.contains(box)) return;
+    try {
+      const st = await get('/api/security/self-update');
+      misses = 0;
+      renderSelfUpdate(box, st, cmd);
+      const busy = st.state === 'pending' || st.state === 'running';
+      if (wasBusy && !busy) {
+        toast(st.state === 'ok' ? 'OpenGraph atualizado. Recarregando…' : 'A atualização falhou. Veja o log.', st.state === 'ok' ? 'ok' : 'err', 6000);
+        // New JS/CSS were deployed: reload to use them.
+        if (st.state === 'ok') setTimeout(() => location.reload(), 2500);
+        return;
+      }
+      wasBusy = busy;
+    } catch {
+      misses++; // PHP-FPM/Apache restart during the update: keep trying.
+    }
+    if (misses < 120) pollTimer = setTimeout(tick, 3000);
+  };
+  pollTimer = setTimeout(tick, 2000);
+}
+
+async function loadSelfUpdate(box, cmd) {
+  try {
+    const st = await get('/api/security/self-update');
+    renderSelfUpdate(box, st, cmd);
+    if (st.state === 'pending' || st.state === 'running') startPolling(box, cmd);
+  } catch (e) {
+    box.innerHTML = html`<div class="alert warn">${e.message}</div>`;
+  }
+}
+
 export async function renderSecurity(body) {
   const s = await get('/api/security/status');
   const sum = s.summary;
@@ -59,9 +160,12 @@ export async function renderSecurity(body) {
 
     <div class="card"><h3>Atualizações do OpenGraph</h3>
       <div id="sec-updates"></div>
-      <p class="small">Para atualizar, rode no servidor (as opções da instalação anterior são lembradas; o banco é migrado automaticamente):</p>
-      <div class="input-group"><input class="mono" readonly value="${s.update_command}" id="upd-cmd"><button class="btn ghost" id="copy-upd">Copiar</button>
-        <button class="btn ghost" id="check-upd">Verificar agora</button></div>
+      <div id="sec-selfupdate"></div>
+      <details class="upd-manual" ${raw(s.release?.web_update ? '' : 'open')}><summary class="small">Atualizar pelo terminal do servidor</summary>
+        <p class="small">As opções da instalação anterior são lembradas; o banco é migrado automaticamente.</p>
+        <div class="input-group"><input class="mono" readonly value="${s.update_command}" id="upd-cmd"><button class="btn ghost" id="copy-upd">Copiar</button></div>
+      </details>
+      <div style="margin-top:.6rem"><button class="btn ghost sm" id="check-upd">Verificar novas versões</button></div>
     </div>
 
     <div class="card"><h3>Verificação de segurança</h3>
@@ -91,6 +195,7 @@ export async function renderSecurity(body) {
     </div>`;
 
   loadUpdates($('#sec-updates'));
+  loadSelfUpdate($('#sec-selfupdate'), s.update_command);
   $('#check-upd').onclick = (ev) => withLoading(ev.currentTarget, () => loadUpdates($('#sec-updates'), true));
   $('#copy-upd').onclick = async () => {
     try { await navigator.clipboard.writeText(s.update_command); toast('Comando copiado.', 'ok'); } catch { $('#upd-cmd').select(); }

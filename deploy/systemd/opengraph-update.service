@@ -1,0 +1,11 @@
+# Installed by install.sh. Runs the official install.sh (saved options) as root when
+# requested from Admin -> "Segurança e Atualizações". Log: __STATE_DIR__/update.log
+[Unit]
+Description=OpenGraph: atualização pedida pelo painel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/opengraph-self-update
+TimeoutStartSec=45min

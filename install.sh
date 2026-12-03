@@ -20,6 +20,7 @@
 #
 # Endurecimento do servidor (opcional, recomendado):
 #   --harden            = --auto-updates --fail2ban --backup
+#   --no-web-update     desliga o botão "Atualizar agora" do painel (ligado por padrão)
 #   --restrict-origin   aceita conexões só da Cloudflare/proxy (+ --allow-cidr "192.168.0.0/24")
 #
 # As opções ficam salvas em /etc/opengraph/install.conf: para atualizar basta
@@ -57,9 +58,10 @@ FAIL2BAN=0
 BACKUP=0
 BACKUP_KEEP=14
 BACKUP_DIR="/var/backups/opengraph"
+WEB_UPDATE=1
 STATE_DIR="/var/lib/opengraph"
 CONF_FILE="/etc/opengraph/install.conf"
-SAVED_KEYS="DOMAIN APP_DIR REPO SSL_CERT SSL_KEY CUSTOM_CERT BEHIND_PROXY HTTP_PORT TRUSTED_PROXIES RESTRICT_ORIGIN ALLOW_CIDRS AUTO_UPDATES FAIL2BAN BACKUP BACKUP_KEEP BACKUP_DIR"
+SAVED_KEYS="DOMAIN APP_DIR REPO SSL_CERT SSL_KEY CUSTOM_CERT BEHIND_PROXY HTTP_PORT TRUSTED_PROXIES RESTRICT_ORIGIN ALLOW_CIDRS AUTO_UPDATES FAIL2BAN BACKUP BACKUP_KEEP BACKUP_DIR WEB_UPDATE"
 
 # Settings of the previous run (so that an update is just `curl … | sudo bash`).
 # Parsed, never sourced: only known keys with plain values are accepted.
@@ -91,6 +93,7 @@ Uso: install.sh [--domain FQDN] [--with-local-db] [--app-dir DIR] [--cert PEM --
                 [--restrict-origin [--allow-cidr "CIDR,CIDR"]] [--no-restrict-origin]
                 [--harden] [--auto-updates] [--fail2ban] [--backup [--backup-keep DIAS] [--backup-dir DIR]]
                 [--no-auto-updates] [--no-fail2ban] [--no-backup] [--self-signed]
+                [--no-web-update]   (desliga o botão "Atualizar agora" do painel)
 As opções ficam salvas em /etc/opengraph/install.conf e valem para as próximas execuções.
 One-liner: curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash -s -- --domain noc.example.com
 USAGE
@@ -120,6 +123,8 @@ while [[ $# -gt 0 ]]; do
     --no-backup) BACKUP=0; shift ;;
     --backup-keep) BACKUP_KEEP="$2"; shift 2 ;;
     --backup-dir) BACKUP_DIR="$2"; shift 2 ;;
+    --web-update) WEB_UPDATE=1; shift ;;
+    --no-web-update) WEB_UPDATE=0; shift ;;
     --harden) AUTO_UPDATES=1; FAIL2BAN=1; BACKUP=1; shift ;;
     --http-port) HTTP_PORT="$2"; shift 2 ;;
     --trusted-proxies) TRUSTED_PROXIES="$2"; shift 2 ;;
@@ -352,7 +357,7 @@ fi
 # ----------------------------------------------------------------------------- state dir, timers
 install -d -m 0755 -o root -g root "$STATE_DIR"
 install_unit() { # $1 = unit file name
-  sed -e "s#__APP_DIR__#${APP_DIR}#g" -e "s#__BACKUP_DIR__#${BACKUP_DIR}#g" -e "s#__BACKUP_KEEP__#${BACKUP_KEEP}#g" \
+  sed -e "s#__APP_DIR__#${APP_DIR}#g" -e "s#__STATE_DIR__#${STATE_DIR}#g" -e "s#__BACKUP_DIR__#${BACKUP_DIR}#g" -e "s#__BACKUP_KEEP__#${BACKUP_KEEP}#g" \
       "$APP_DIR/deploy/systemd/$1" > "/etc/systemd/system/$1"
 }
 install_unit opengraph-host-status.service
@@ -368,6 +373,32 @@ systemctl daemon-reload
 systemctl enable --now opengraph-host-status.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-host-status.timer."
 # Application backups (Admin → Backup): the timer checks the schedule every 5 min.
 systemctl enable --now opengraph-app-backup.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-app-backup.timer."
+
+# ----------------------------------------------------------------------------- web update (Admin → Atualizar agora)
+# PHP (www-data) can only drop a request file; a root path unit runs this same
+# install.sh with the saved options. The runner never reads what www-data wrote.
+if [[ $WEB_UPDATE -eq 1 ]]; then
+  install -d -m 0750 -o www-data -g www-data "$STATE_DIR/update-request"
+  sed -e "s#__STATE_DIR__#${STATE_DIR}#g" "$APP_DIR/deploy/opengraph-self-update.sh" > /usr/local/sbin/.opengraph-self-update.new
+  chmod 0755 /usr/local/sbin/.opengraph-self-update.new
+  mv -f /usr/local/sbin/.opengraph-self-update.new /usr/local/sbin/opengraph-self-update
+  install_unit opengraph-update.service
+  install_unit opengraph-update.path
+  systemctl daemon-reload
+  systemctl enable opengraph-update.path >/dev/null 2>&1 && systemctl start opengraph-update.path >/dev/null 2>&1 \
+    || c_warn "Não foi possível ativar opengraph-update.path (atualização pelo painel)."
+  if [[ ! -f "$STATE_DIR/update-status.json" ]]; then
+    printf '{\n  "state": "idle",\n  "web_update": true\n}\n' > "$STATE_DIR/update-status.json"
+    chmod 0644 "$STATE_DIR/update-status.json"
+  fi
+  c_ok "Atualização pelo painel ativada (Administração → Segurança e Atualizações)."
+elif [[ -f /etc/systemd/system/opengraph-update.path ]]; then
+  systemctl disable --now opengraph-update.path >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/opengraph-update.path /etc/systemd/system/opengraph-update.service /usr/local/sbin/opengraph-self-update
+  rm -rf "$STATE_DIR/update-request" "$STATE_DIR/update-status.json"
+  systemctl daemon-reload
+  c_warn "Atualização pelo painel desativada (--no-web-update)."
+fi
 
 # ----------------------------------------------------------------------------- automatic security updates
 if [[ $AUTO_UPDATES -eq 1 ]]; then
@@ -494,7 +525,8 @@ cat > "$STATE_DIR/release.json" <<JSON
   "restrict_origin": ${RESTRICT_ORIGIN},
   "auto_updates": ${AUTO_UPDATES},
   "fail2ban": ${FAIL2BAN},
-  "backup": ${BACKUP}
+  "backup": ${BACKUP},
+  "web_update": ${WEB_UPDATE}
 }
 JSON
 chmod 0644 "$STATE_DIR/release.json"
