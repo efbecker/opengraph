@@ -5,9 +5,11 @@ import { initShell } from '../lib/shell.js';
 
 initShell();
 
-let state = { dashboards: [], tenants: [], canEdit: false, playlists: [] };
+let state = { dashboards: [], tenants: [], canEdit: false, playlists: [], canSavePlaylists: false, canMixPlaylists: false };
 // Client users only see their own client: no client filter or client tags for them.
 const multi = () => state.tenants.length > 1;
+// Any user saves playlists of their own client's dashboards; mixed-client ones are Super Admin only.
+const canManage = (p) => state.canSavePlaylists && (p.tenant_id !== null || state.canMixPlaylists);
 const tag = (name, style = '') => (multi() ? html`<span class="tenant-tag" style="${style}">${name}</span>` : '');
 
 function render() {
@@ -45,7 +47,7 @@ function renderPlaylists() {
       </div>
       <div class="pl-actions">
         <button class="btn ghost sm" data-copy title="Copiar o link para abrir direto na TV">🔗 Link da TV</button>
-        ${raw(state.canEdit ? html`<button class="btn ghost sm" data-edit>✎ Editar</button><button class="btn ghost sm danger-text" data-del title="Excluir">🗑</button>` : '')}
+        ${raw(canManage(p) ? html`<button class="btn ghost sm" data-edit>✎ Editar</button><button class="btn ghost sm danger-text" data-del title="Excluir">🗑</button>` : '')}
       </div>
     </div>`).join('');
   $$('.pl-row', box).forEach((row) => {
@@ -65,6 +67,8 @@ function renderPlaylists() {
 async function loadPlaylists() {
   const r = await get('/api/playlists');
   state.playlists = r.playlists;
+  state.canSavePlaylists = r.can_save;
+  state.canMixPlaylists = r.can_mix;
   renderPlaylists();
 }
 
@@ -102,7 +106,7 @@ function openBuilder(existing = null) {
     </div>`,
     footer: `<span class="muted small plb-tip">Arraste para reordenar. A playlist recomeça do primeiro ao terminar.</span>
       <button class="btn ghost" data-x>Cancelar</button>
-      ${state.canEdit ? `<button class="btn ghost" data-save>💾 Salvar playlist</button>` : ''}
+      ${state.canSavePlaylists ? `<button class="btn ghost" data-save>💾 Salvar playlist</button>` : ''}
       <button class="btn primary" data-go>▶ Iniciar agora</button>`,
   });
   const $m = (s) => m.el.querySelector(s);

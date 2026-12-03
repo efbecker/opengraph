@@ -16,6 +16,8 @@ use OpenGraph\Core\Session;
  * Visibility: a playlist whose dashboards all belong to one client is stored with
  * that tenant_id and is visible to that client's users (Client Admins edit it);
  * a playlist mixing clients has tenant_id NULL and only Super Admins see it.
+ * Any user (NOC Viewers included) may create, edit and delete playlists built from
+ * dashboards of their own clients: a playlist only changes what the TV shows.
  */
 final class PlaylistController extends Controller
 {
@@ -76,12 +78,12 @@ final class PlaylistController extends Controller
                 $out[] = $this->row($p, $dash);
             }
         }
-        Response::json(['playlists' => $out, 'can_edit' => Auth::canEdit($u)]);
+        Response::json(['playlists' => $out, 'can_save' => true, 'can_mix' => Auth::isSuper($u)]);
     }
 
     public function save(Request $req): void
     {
-        $u = Auth::requireRole($req, 'super_admin', 'client_admin');
+        $u = Auth::require($req);
         Session::verifyCsrf($req);
         $id = isset($req->params['id']) ? $req->intParam('id') : null;
         $existing = null;
@@ -113,8 +115,8 @@ final class PlaylistController extends Controller
         if ($tenantId === null && !Auth::isSuper($u)) {
             throw new HttpException(422, 'Uma playlist só pode misturar clientes quando criada por um Super Admin.');
         }
-        if ($tenantId !== null) {
-            Auth::requireTenantEditor($u, $tenantId);
+        if ($existing && $existing['tenant_id'] === null && !Auth::isSuper($u)) {
+            throw new HttpException(403, 'Somente um Super Admin altera playlists com vários clientes.');
         }
         $params = ['t' => $tenantId, 'n' => $name, 'i' => $interval, 'it' => json_encode($items), 'u' => (int) $u['id']];
         if ($existing) {
@@ -136,14 +138,11 @@ final class PlaylistController extends Controller
 
     public function delete(Request $req): void
     {
-        $u = Auth::requireRole($req, 'super_admin', 'client_admin');
+        $u = Auth::require($req);
         Session::verifyCsrf($req);
         $p = $this->db()->one('SELECT * FROM playlists WHERE id = :id', ['id' => $req->intParam('id')]);
         if (!$p || !$this->canSee($u, $p)) {
             throw new HttpException(404, 'Playlist não encontrada.');
-        }
-        if ($p['tenant_id'] !== null) {
-            Auth::requireTenantEditor($u, (int) $p['tenant_id']);
         }
         $this->db()->run('DELETE FROM playlists WHERE id = :id', ['id' => $p['id']]);
         Audit::log($req, (int) $u['id'], 'playlist.delete', 'playlist', $p['id'], ['name' => $p['name']], $p['tenant_id'] === null ? null : (int) $p['tenant_id']);
