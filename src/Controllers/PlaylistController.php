@@ -13,11 +13,11 @@ use OpenGraph\Core\Session;
 /**
  * TV Wall playlists (saved rotations of dashboards) and the /tv player page.
  *
- * Visibility: a playlist whose dashboards all belong to one client is stored with
- * that tenant_id and is visible to that client's users (Client Admins edit it);
- * a playlist mixing clients has tenant_id NULL and only Super Admins see it.
- * Any user (NOC Viewers included) may create, edit and delete playlists built from
- * dashboards of their own clients: a playlist only changes what the TV shows.
+ * Playlists belong to clients: each client's users (NOC Viewers included) create
+ * and manage their own, built only from that client's dashboards, and only that
+ * client's users see them, never Super Admins or other clients. A playlist a
+ * Super Admin creates is personal (owner_user_id): only that user sees it, and
+ * only Super Admins may mix dashboards of several clients.
  */
 final class PlaylistController extends Controller
 {
@@ -32,7 +32,10 @@ final class PlaylistController extends Controller
 
     private function canSee(array $u, array $p): bool
     {
-        return $p['tenant_id'] === null ? Auth::isSuper($u) : Auth::hasTenant($u, (int) $p['tenant_id']);
+        if ($p['owner_user_id'] !== null) {
+            return (int) $p['owner_user_id'] === (int) $u['id'];
+        }
+        return !Auth::isSuper($u) && $p['tenant_id'] !== null && in_array((int) $p['tenant_id'], $u['tenant_ids'], true);
     }
 
     /** @return array<string,mixed> */
@@ -47,7 +50,7 @@ final class PlaylistController extends Controller
         }
         return [
             'id' => (int) $p['id'], 'uid' => $p['uid'], 'name' => $p['name'], 'tenant_id' => $p['tenant_id'] === null ? null : (int) $p['tenant_id'],
-            'tenant_name' => $p['tenant_name'] ?? null, 'default_interval' => (int) $p['default_interval'], 'items' => $items, 'updated_at' => $p['updated_at'],
+            'tenant_name' => $p['tenant_name'] ?? null, 'personal' => $p['owner_user_id'] !== null, 'default_interval' => (int) $p['default_interval'], 'items' => $items, 'updated_at' => $p['updated_at'],
         ];
     }
 
@@ -119,6 +122,7 @@ final class PlaylistController extends Controller
             throw new HttpException(403, 'Somente um Super Admin altera playlists com vários clientes.');
         }
         $params = ['t' => $tenantId, 'n' => $name, 'i' => $interval, 'it' => json_encode($items), 'u' => (int) $u['id']];
+        $owner = Auth::isSuper($u) ? (int) $u['id'] : null;
         if ($existing) {
             $this->db()->run(
                 'UPDATE playlists SET tenant_id = :t, name = :n, default_interval = :i, items = CAST(:it AS jsonb), updated_by = :u WHERE id = :id',
@@ -127,9 +131,9 @@ final class PlaylistController extends Controller
             $row = ['id' => (int) $existing['id'], 'uid' => $existing['uid']];
         } else {
             $row = $this->db()->one(
-                'INSERT INTO playlists (tenant_id, name, default_interval, items, created_by, updated_by)
-                 VALUES (:t, :n, :i, CAST(:it AS jsonb), :u, :u) RETURNING id, uid',
-                $params
+                'INSERT INTO playlists (tenant_id, name, default_interval, items, created_by, updated_by, owner_user_id)
+                 VALUES (:t, :n, :i, CAST(:it AS jsonb), :u, :u, :o) RETURNING id, uid',
+                $params + ['o' => $owner]
             );
         }
         Audit::log($req, (int) $u['id'], $existing ? 'playlist.update' : 'playlist.create', 'playlist', $row['id'], ['name' => $name, 'items' => count($items)], $tenantId);

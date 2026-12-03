@@ -43,7 +43,7 @@ function renderPlaylists() {
       <button class="btn primary sm" data-play title="Abrir no TV Wall">▶</button>
       <div class="pl-info">
         <b>${p.name}</b>
-        <span class="muted small">${p.items.length} dashboard(s) · ${fmtSecs(p.default_interval)} cada${multi() ? ` · ${p.tenant_name || 'Vários clientes'}` : ''}</span>
+        <span class="muted small">${p.items.length} dashboard(s) · ${fmtSecs(p.default_interval)} cada${multi() ? ` · ${p.tenant_name || 'Vários clientes'}` : ''}${p.personal ? ' · só você vê' : ''}</span>
       </div>
       <div class="pl-actions">
         <button class="btn ghost sm" data-copy title="Copiar o link para abrir direto na TV">🔗 Link da TV</button>
