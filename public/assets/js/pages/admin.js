@@ -6,6 +6,7 @@ import { renderBranding } from './admin-branding.js';
 import { renderSecurity } from './admin-security.js';
 import { renderBackup } from './admin-backup.js';
 import { renderTemplates } from './admin-templates.js';
+import { renderLdap } from './admin-ldap.js';
 
 initShell();
 
@@ -72,16 +73,16 @@ async function renderUsers() {
   await loadTenants();
   const users = (await get('/api/users')).users;
   body.innerHTML = html`
-    <div class="tab-toolbar"><input type="search" class="sm" id="u-filter" placeholder="Filtrar por nome/e-mail…" style="max-width:280px">
+    <div class="tab-toolbar"><input type="search" class="sm" id="u-filter" placeholder="Filtrar por nome/e-mail/usuário…" style="max-width:280px">
       <button class="btn primary" id="new-user">+ Novo usuário</button></div>
     <div class="card"><table class="table" id="u-table">
       <thead><tr><th>Usuário</th><th>Perfil</th><th>Clientes</th><th>Último login</th><th>2FA</th><th>Status</th><th></th></tr></thead>
-      <tbody>${raw(users.map((u) => html`<tr data-q="${(u.name + ' ' + u.email).toLowerCase()}">
-        <td><b>${u.name}</b><br><small class="muted">${u.email}</small></td>
+      <tbody>${raw(users.map((u) => html`<tr data-q="${(u.name + ' ' + u.email + ' ' + (u.username || '')).toLowerCase()}">
+        <td><b>${u.name}</b> ${raw(u.auth_source === 'ldap' ? '<span class="badge" title="Senha validada no Active Directory">AD</span>' : '')}<br><small class="muted">${u.email}${u.username ? ' · ' + u.username : ''}</small></td>
         <td><span class="badge role-${u.role}">${ROLES[u.role]}</span></td>
         <td>${u.role === 'super_admin' ? raw('<span class="muted">todos</span>') : u.tenant_ids.map(tenantName).join(', ')}</td>
         <td>${fmtDate(u.last_login_at)}<br><small class="muted mono">${u.last_login_ip || ''}</small></td>
-        <td>${raw(u.mfa_enabled ? '<span class="pill ok">ativo</span>' : (u.role !== 'noc_viewer' ? '<span class="pill warn">sem 2FA</span>' : '<span class="muted small">—</span>'))}</td>
+        <td>${raw(u.mfa_enabled ? '<span class="pill ok">ativo</span>' : (u.require_2fa ? '<span class="pill warn" title="Configura no próximo login">obrigatório · pendente</span>' : (u.role !== 'noc_viewer' ? '<span class="pill warn">sem 2FA</span>' : '<span class="muted small">—</span>')))}${raw(u.mfa_enabled && u.require_2fa ? '<br><small class="muted">obrigatório</small>' : '')}</td>
         <td>${raw(!u.is_active ? '<span class="pill err">bloqueado</span>' : u.locked ? '<span class="pill warn">travado (brute-force)</span>' : '<span class="pill ok">ativo</span>')}</td>
         <td class="actions-cell">${raw(u.editable ? html`
           ${raw(u.locked ? `<button class="btn ghost sm" data-unlock="${u.id}">Destravar</button>` : '')}
@@ -124,10 +125,17 @@ function userForm(u = null) {
       <label class="inline" style="align-self:center"><input type="checkbox" name="is_active" ${raw(!u || u.is_active ? 'checked' : '')}> Conta ativa</label>
       <label class="span-2 tenants-field">Clientes vinculados <select name="tenant_ids" multiple size="5">${raw(tenantOptions(u?.tenant_ids || []))}</select>
         <small class="hint">Ctrl/Cmd + clique para selecionar vários.</small></label>
-      <label class="span-2">${u ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial'}
-        <div class="input-group"><input name="password" type="text" class="mono" autocomplete="new-password" ${raw(u ? '' : 'required')}>
+      <label>Autenticação <select name="auth_source">
+        <option value="local" ${raw(u?.auth_source !== 'ldap' ? 'selected' : '')}>Senha local do OpenGraph</option>
+        <option value="ldap" ${raw(u?.auth_source === 'ldap' ? 'selected' : '')}>Active Directory (senha do Windows)</option></select></label>
+      <label>Usuário de login <span class="username-req muted small"></span>
+        <input name="username" value="${u?.username || ''}" autocomplete="off" maxlength="64" placeholder="joao.silva"></label>
+      <p class="span-2 hint ldap-hint">O usuário entra com o login do AD (ex.: <span class="mono">joao.silva</span>, <span class="mono">EMPRESA&#92;joao.silva</span> ou o e-mail) e a senha do Windows. O OpenGraph não guarda essa senha.</p>
+      <label class="span-2 local-pw">${u && u.auth_source !== 'ldap' ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial'}
+        <div class="input-group"><input name="password" type="text" class="mono" autocomplete="new-password">
         <button type="button" class="btn ghost" data-gen>Gerar</button></div></label>
-      <div class="span-2 pw-meter"><span></span></div>
+      <div class="span-2 pw-meter local-pw"><span></span></div>
+      <label class="span-2 inline"><input type="checkbox" name="require_2fa" ${raw(u?.require_2fa ? 'checked' : '')}> Exigir verificação em duas etapas (2FA) deste usuário. Se ainda não tiver, ele configura no próximo login.</label>
       </form>`,
     footer: '<button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-save>Salvar</button>',
   });
@@ -135,6 +143,16 @@ function userForm(u = null) {
   const roleSel = f.querySelector('[name=role]');
   const syncRole = () => { f.querySelector('.tenants-field').hidden = roleSel.value === 'super_admin'; };
   roleSel.onchange = syncRole; syncRole();
+  const srcSel = f.querySelector('[name=auth_source]');
+  const syncSrc = () => {
+    const ad = srcSel.value === 'ldap';
+    f.querySelectorAll('.local-pw').forEach((el) => { el.hidden = ad; });
+    f.querySelector('.ldap-hint').hidden = !ad;
+    f.username.required = ad;
+    f.querySelector('.username-req').textContent = ad ? '(sAMAccountName no AD)' : '(opcional, além do e-mail)';
+    f.password.required = !ad && (!u || u.auth_source === 'ldap');
+  };
+  srcSel.onchange = syncSrc; syncSrc();
   bindPasswordMeter(f.querySelector('[name=password]'), f.querySelector('.pw-meter span'));
   f.querySelector('[data-gen]').onclick = () => { const p = f.querySelector('[name=password]'); p.value = generatePassword(20); p.dispatchEvent(new Event('input')); };
   m.el.querySelector('[data-x]').onclick = m.close;
@@ -286,7 +304,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), audit: renderAudit };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), audit: renderAudit };
 
 async function open(tab) {
   $$('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));

@@ -99,6 +99,8 @@ final class AdminController extends Controller
             "SELECT u.id, u.email, u.name, u.role, u.is_active, u.last_login_at, host(u.last_login_ip) AS last_login_ip,
                     u.failed_logins, (u.locked_until > now()) AS locked, u.created_at,
                     ((to_jsonb(u) ->> 'totp_enabled_at') IS NOT NULL) AS mfa_enabled,
+                    COALESCE((to_jsonb(u) ->> 'require_2fa')::boolean, false) AS require_2fa,
+                    COALESCE(to_jsonb(u) ->> 'auth_source', 'local') AS auth_source, to_jsonb(u) ->> 'username' AS username,
                     COALESCE(array_to_json(array_agg(ut.tenant_id) FILTER (WHERE ut.tenant_id IS NOT NULL)), '[]') AS tenant_ids
                FROM users u LEFT JOIN user_tenants ut ON ut.user_id = u.id
               GROUP BY u.id ORDER BY u.name"
@@ -136,7 +138,16 @@ final class AdminController extends Controller
         $tenantIds = $this->intList($req->input('tenant_ids', []));
         $active = $this->bool($req, 'is_active', true);
         $password = (string) $req->input('password', '');
-        $existing = $id ? $this->db()->one('SELECT id, role, is_active FROM users WHERE id = :id', ['id' => $id]) : null;
+        $require2fa = $this->bool($req, 'require_2fa', false);
+        $source = (string) $req->input('auth_source', 'local');
+        if (!in_array($source, ['local', 'ldap'], true)) {
+            throw new HttpException(422, 'Tipo de autenticação inválido.');
+        }
+        $username = Auth::normaliseLogin($this->str($req, 'username', 64, $source === 'ldap', 'Usuário'));
+        if ($username !== '' && !preg_match('/^[a-z0-9][a-z0-9._-]{0,63}$/', $username)) {
+            throw new HttpException(422, 'Usuário inválido: use letras, números, ponto, hífen ou sublinhado (ex.: joao.silva).', ['field' => 'username']);
+        }
+        $existing = $id ? $this->db()->one('SELECT id, role, is_active, auth_source FROM users WHERE id = :id', ['id' => $id]) : null;
         if ($id && !$existing) {
             throw new HttpException(404, 'Usuário não encontrado.');
         }
@@ -170,25 +181,39 @@ final class AdminController extends Controller
                 throw new HttpException(422, 'Não é possível remover o último Super Admin ativo.');
             }
         }
-        if (!$id || $password !== '') {
-            Auth::validatePasswordStrength($password);
+        if ($source === 'ldap') {
+            // The password lives in the AD; the local hash is a random value nobody knows.
+            $password = '';
+            $localHash = ($existing && $existing['auth_source'] === 'ldap') ? null : Auth::passwordHash(bin2hex(random_bytes(32)));
+        } else {
+            $localHash = null;
+            if (!$id || $password !== '' || $existing['auth_source'] !== 'local') {
+                if ($password === '' && $existing) {
+                    throw new HttpException(422, 'Defina uma senha local para o usuário que deixa de usar o Active Directory.', ['field' => 'password']);
+                }
+                Auth::validatePasswordStrength($password);
+            }
+            if ($password !== '') {
+                $localHash = Auth::passwordHash($password);
+            }
         }
 
         try {
-            $id = $this->db()->transaction(function ($db) use ($id, $existing, $email, $name, $role, $active, $password, $tenantIds) {
+            $id = $this->db()->transaction(function ($db) use ($id, $existing, $email, $name, $role, $active, $localHash, $tenantIds, $source, $username, $require2fa) {
+                $cols = ['e' => $email, 'n' => $name, 'r' => $role, 'a' => $active, 's' => $source, 'un' => $username ?: null, 'r2' => $require2fa];
                 if ($existing) {
-                    $bump = (!$active && $existing['is_active']) || $password !== '' || $role !== $existing['role'];
+                    $bump = (!$active && $existing['is_active']) || $localHash !== null || $role !== $existing['role'] || $source !== $existing['auth_source'];
                     $db->run(
-                        'UPDATE users SET email = :e, name = :n, role = :r, is_active = :a,
-                                session_version = session_version + :b' . ($password !== '' ? ', password_hash = :h, password_changed_at = now()' : '') . '
+                        'UPDATE users SET email = :e, name = :n, role = :r, is_active = :a, auth_source = :s, username = :un, require_2fa = :r2,
+                                session_version = session_version + :b' . ($localHash !== null ? ', password_hash = :h, password_changed_at = now()' : '') . '
                           WHERE id = :id',
-                        ['e' => $email, 'n' => $name, 'r' => $role, 'a' => $active, 'b' => $bump ? 1 : 0, 'id' => $id]
-                            + ($password !== '' ? ['h' => Auth::passwordHash($password)] : [])
+                        $cols + ['b' => $bump ? 1 : 0, 'id' => $id] + ($localHash !== null ? ['h' => $localHash] : [])
                     );
                 } else {
                     $id = (int) $db->scalar(
-                        'INSERT INTO users (email, name, role, is_active, password_hash) VALUES (:e, :n, :r, :a, :h) RETURNING id',
-                        ['e' => $email, 'n' => $name, 'r' => $role, 'a' => $active, 'h' => Auth::passwordHash($password)]
+                        'INSERT INTO users (email, name, role, is_active, auth_source, username, require_2fa, password_hash)
+                         VALUES (:e, :n, :r, :a, :s, :un, :r2, :h) RETURNING id',
+                        $cols + ['h' => $localHash]
                     );
                 }
                 $db->run('DELETE FROM user_tenants WHERE user_id = :u', ['u' => $id]);
@@ -199,14 +224,14 @@ final class AdminController extends Controller
             });
         } catch (\PDOException $e) {
             if ($e->getCode() === '23505') {
-                throw new HttpException(409, 'Já existe um usuário com este e-mail.');
+                throw new HttpException(409, str_contains($e->getMessage(), 'username') ? 'Já existe um usuário com este nome de login.' : 'Já existe um usuário com este e-mail.');
             }
             if ($e->getCode() === '23503') {
                 throw new HttpException(422, 'Cliente inexistente.');
             }
             throw $e;
         }
-        Audit::log($req, (int) $actor['id'], $existing ? 'user.update' : 'user.create', 'user', $id, ['email' => $email, 'role' => $role, 'active' => $active, 'tenants' => $tenantIds]);
+        Audit::log($req, (int) $actor['id'], $existing ? 'user.update' : 'user.create', 'user', $id, ['email' => $email, 'role' => $role, 'active' => $active, 'tenants' => $tenantIds, 'auth' => $source, 'username' => $username, 'require_2fa' => $require2fa]);
         Response::json(['ok' => true, 'id' => $id]);
     }
 

@@ -23,6 +23,7 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 ├── storage/{sessions,logs}/      # (www-data, 0750) sessões PHP
 ├── bin/
 │   ├── migrate.php               # aplica migrations pendentes (CLI)
+│   ├── auto-setup.php            # configuração automática do install.sh (cria o primeiro acesso "admin")
 │   ├── create-admin.php          # cria/recupera Super Admin (CLI de emergência)
 │   ├── reset-2fa.php             # remove o 2FA de uma conta (CLI de emergência)
 │   ├── host-status.php           # (root, timer) atualizações do Debian, fail2ban, firewall → painel
@@ -40,7 +41,7 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 ├── src/                          # backend (PSR-4 OpenGraph\)
 │   ├── Core/                     # Env, Database (PDO), Router, Http, Session/CSRF, Audit
 │   ├── Security/                 # Crypto (AES-256-GCM + HKDF), RateLimiter
-│   ├── Auth/Auth.php             # sessão, RBAC, Argon2id
+│   ├── Auth/                     # Auth (sessão, RBAC, Argon2id), TwoFactor (TOTP), Ldap (Active Directory)
 │   ├── Setup/                    # SetupService, Migrator, PostgresProvisioner (SSH+sudo), ScramSha256
 │   ├── Mail/                     # SmtpClient (log de handshake), Mailer
 │   ├── Zabbix/                   # ZabbixClient (JSON-RPC), ZabbixService (proxy+cache+resolver)
@@ -61,12 +62,25 @@ curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh 
   | sudo bash -s -- --domain noc.exemplo.com
 ```
 
-O script baixa o código do GitHub por HTTPS (`codeload.github.com`, sem precisar de `git`), instala e configura tudo. Opções úteis, sempre depois de `bash -s --`:
+O script baixa o código do GitHub por HTTPS (`codeload.github.com`, sem precisar de `git`), instala e configura tudo.
+
+**Primeiro acesso criado no deploy (padrão).** Num servidor novo, o instalador instala o PostgreSQL local, aplica as migrations e cria o primeiro acesso, sem passar pelo assistente:
+
+```
+   Acesse:            https://noc.exemplo.com/login
+   Primeiro acesso:   usuário admin   senha <20 caracteres aleatórios>
+```
+
+A senha também fica em `/root/opengraph-first-access.txt` (0600). No primeiro login o OpenGraph pede a troca da senha. O 2FA **não** é exigido no primeiro acesso: fica opcional e pode ser exigido depois, por usuário ou por perfil. Para usar banco remoto ou provisionar via SSH, rode com `--setup-wizard` e conclua em `/setup`.
+
+Opções úteis, sempre depois de `bash -s --`:
 
 | Opção | Efeito |
 |---|---|
 | `--domain FQDN` | `ServerName` do vhost (padrão: `hostname -f`) |
-| `--with-local-db` | instala PostgreSQL local e cria banco/usuário (credenciais em `/root/opengraph-db-credentials.txt`) |
+| `--admin-email EMAIL` | e-mail do primeiro acesso (padrão `admin@DOMINIO`; o login também aceita só `admin`) |
+| `--setup-wizard` | não configura sozinho: usa o assistente web `/setup` (banco remoto, SSH, PostgreSQL existente) |
+| `--with-local-db` | com `--setup-wizard`: instala PostgreSQL local e cria banco/usuário (credenciais em `/root/opengraph-db-credentials.txt`) |
 | `--ref TAG\|BRANCH` | versão a instalar (padrão `main`; também `OPENGRAPH_REF=...`) |
 | `--repo OWNER/NOME` | fork alternativo (padrão `efbecker/opengraph`) |
 | `--cert PEM --key PEM` | certificado TLS próprio (padrão: snakeoil) |
@@ -94,12 +108,17 @@ sudo ./install.sh --domain noc.exemplo.com            # mesmas opções acima
 ```
 
 O instalador:
-1. Valida Debian 13+, instala `apache2 php-fpm php-pgsql php-curl php-mbstring php-intl php-opcache`.
+1. Valida Debian 13+, instala `apache2 php-fpm php-pgsql php-curl php-mbstring php-intl php-opcache php-ldap`.
 2. Copia o código para `/var/www/opengraph` com **código root:www-data somente leitura**. Apenas `config/` e `storage/` são graváveis pelo `www-data`.
 3. Configura PHP-FPM (`expose_php=Off`, `allow_url_fopen=Off`, opcache), `mpm_event` + `proxy_fcgi` e o vhost `opengraph.conf`.
-4. Gera um **token de instalação** (`config/setup.token`), exigido pelo wizard. Assim ninguém na rede consegue concluir o `/setup` antes de você.
+4. Num servidor novo: instala o PostgreSQL local, configura o `.env` e cria o primeiro acesso (`admin`, troca de senha obrigatória no primeiro login).
+5. Com `--setup-wizard` (ou se a configuração automática falhar): gera um **token de instalação** (`config/setup.token`), exigido pelo wizard. Assim ninguém na rede consegue concluir o `/setup` antes de você. Depois acesse `https://noc.exemplo.com/setup`.
 
-Depois acesse `https://noc.exemplo.com/setup`.
+### Login pelo Active Directory
+
+Em **Administração → Active Directory** (Super Admin): controladores de domínio, LDAPS/STARTTLS, Base DN, sufixo UPN, conta de serviço só leitura (opcional, senha cifrada com AES-256-GCM) e grupo obrigatório (opcional, com grupos aninhados). O botão **Testar conexão** valida a conta de serviço, a Base DN e, com um usuário de teste, a busca, o grupo e a senha.
+
+Em **Usuários**, escolha *Autenticação: Active Directory* e informe o login do AD (`sAMAccountName`, ex.: `joao.silva`). O usuário entra com `joao.silva`, `EMPRESA\joao.silva`, `joao.silva@empresa.local` ou o e-mail cadastrado, e a senha do Windows. A senha é conferida no DC a cada login e nunca é guardada. Perfil, clientes e 2FA continuam definidos no OpenGraph; conta desativada, bloqueada ou com senha expirada no AD não entra.
 
 ### Wizard `/setup`
 
@@ -144,7 +163,7 @@ Após a instalação, o `/setup` fica **bloqueado** e só reabre para **Super Ad
 | HTTP | CSP estrita (`script-src 'self'`), HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options`, TLS 1.2+ |
 | Apache | Só `public/` é servido; `.env`, `migrations/`, `src/`, `vendor/`, `config/`, dotfiles e `*.sql/*.sh/*.md` dão 403/404 |
 | Auditoria | `audit_logs` (login, falhas, CRUD, testes SMTP/Zabbix, import/export) |
-| 2FA | TOTP (RFC 6238, qualquer app autenticador) + 10 códigos de recuperação de uso único. Segredo cifrado com AES-256-GCM, cada código aceito uma vez. Obrigatório para administradores por padrão (configurável); admin pode "Resetar 2FA" de outro usuário; emergência: `sudo -u www-data php bin/reset-2fa.php EMAIL` |
+| 2FA | TOTP (RFC 6238, qualquer app autenticador) + 10 códigos de recuperação de uso único. Segredo cifrado com AES-256-GCM, cada código aceito uma vez. Opcional por padrão (nunca exigido no primeiro acesso). O administrador exige por usuário (Usuários → Editar → "Exigir verificação em duas etapas"; Client Admin pode exigir dos usuários dos seus clientes) ou para um perfil inteiro (Segurança e Atualizações); admin pode "Resetar 2FA" de outro usuário; emergência: `sudo -u www-data php bin/reset-2fa.php EMAIL` |
 | PHP-FPM | `disable_functions` (exec, system, proc_open…), `open_basedir`, `allow_url_fopen/include=Off`, `expose_php=Off` |
 | Apache | `ServerTokens Prod`, sem `mod_status`, `mod_reqtimeout`, só os métodos GET/HEAD/POST/PUT/DELETE/OPTIONS |
 | Logs para fail2ban | falhas de login vão ao journald (`SYSLOG_IDENTIFIER=opengraph`): `OpenGraph login failure ip=… user=… reason=…` |

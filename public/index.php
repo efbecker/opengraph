@@ -13,6 +13,7 @@ use OpenGraph\Controllers\AuthController;
 use OpenGraph\Controllers\BackupController;
 use OpenGraph\Controllers\BrandingController;
 use OpenGraph\Controllers\DashboardController;
+use OpenGraph\Controllers\LdapController;
 use OpenGraph\Controllers\TemplateController;
 use OpenGraph\Controllers\PlaylistController;
 use OpenGraph\Controllers\SecurityController;
@@ -87,13 +88,21 @@ if (!Env::isInstalled() && !str_starts_with($req->path, '/setup')) {
     Response::redirect('/setup');
 }
 
-// 2FA policy: a signed-in user who must enrol may only reach the enrolment screen.
-if (Env::isInstalled() && !str_starts_with($req->path, '/setup') && ($cu = Auth::user()) && TwoFactor::mustEnroll($cu)
+// First access (default credentials) and 2FA policy: until done, the user only reaches the account screen.
+if (Env::isInstalled() && !str_starts_with($req->path, '/setup') && ($cu = Auth::user())
     && !in_array($req->path, AccountController::ENROLL_ALLOWED, true)) {
-    if ($req->isApi()) {
-        Response::json(['error' => 'Configure a verificação em duas etapas para continuar.', 'redirect' => '/account/security?enroll=1'], 403);
+    if (Auth::mustChangePassword($cu)) {
+        if ($req->isApi()) {
+            Response::json(['error' => 'Troque a senha do primeiro acesso para continuar.', 'redirect' => '/account/security?change_password=1'], 403);
+        }
+        Response::redirect('/account/security?change_password=1&next=' . rawurlencode($req->path));
     }
-    Response::redirect('/account/security?enroll=1&next=' . rawurlencode($req->path));
+    if (TwoFactor::mustEnroll($cu)) {
+        if ($req->isApi()) {
+            Response::json(['error' => 'Configure a verificação em duas etapas para continuar.', 'redirect' => '/account/security?enroll=1'], 403);
+        }
+        Response::redirect('/account/security?enroll=1&next=' . rawurlencode($req->path));
+    }
 }
 
 $r = new Router();
@@ -108,6 +117,7 @@ $brand = new BrandingController();
 $account = new AccountController();
 $security = new SecurityController();
 $backup = new BackupController();
+$ldap = new LdapController();
 
 // Setup wizard
 $r->get('/setup', [$setup, 'page']);
@@ -156,6 +166,11 @@ $r->put('/api/smtp', [$admin, 'saveSmtp']);
 $r->post('/api/smtp/test', [$admin, 'testSmtp']);
 $r->post('/api/users/{id}/reset-2fa', [$admin, 'resetTwoFactor']);
 $r->get('/api/audit', [$admin, 'audit']);
+
+// Active Directory (Super Admin)
+$r->get('/api/ldap', [$ldap, 'show']);
+$r->put('/api/ldap', [$ldap, 'save']);
+$r->post('/api/ldap/test', [$ldap, 'test']);
 
 // Security & updates (Super Admin)
 $r->get('/api/security/status', [$security, 'status']);

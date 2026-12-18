@@ -370,19 +370,39 @@ final class SecurityController extends Controller
             $this->add('crit', 'Contas', 'Verificação em duas etapas indisponível', 'A migration 0004 ainda não foi aplicada.', 'Aplique as migrations pendentes em /setup.');
             return;
         }
+        $defaultPw = $this->db()->all(
+            "SELECT email FROM users WHERE is_active AND (to_jsonb(users) ->> 'must_change_password')::boolean IS TRUE ORDER BY email"
+        );
+        if ($defaultPw) {
+            $this->add('crit', 'Contas', 'Senha do primeiro acesso ainda não foi trocada', implode(', ', array_column($defaultPw, 'email')),
+                'Entre com essa conta e troque a senha (o OpenGraph pede a troca no primeiro login). A senha está em /root/opengraph-first-access.txt.');
+        }
         $noMfa = $this->db()->all(
-            "SELECT email, role FROM users WHERE is_active AND role IN ('super_admin', 'client_admin') AND totp_enabled_at IS NULL ORDER BY role, email"
+            "SELECT email, role, COALESCE((to_jsonb(users) ->> 'require_2fa')::boolean, false) AS req FROM users
+              WHERE is_active AND role IN ('super_admin', 'client_admin') AND totp_enabled_at IS NULL ORDER BY role, email"
         );
         if ($noMfa) {
             $list = implode(', ', array_map(fn ($r) => $r['email'] . ($r['role'] === 'super_admin' ? ' (Super Admin)' : ''), $noMfa));
-            $this->add($s['require_2fa_admins'] ? 'warn' : 'crit', 'Contas', count($noMfa) . ' administrador(es) sem verificação em duas etapas', $list,
-                $s['require_2fa_admins'] ? 'A política já obriga: eles configuram o 2FA no próximo login.' : 'Ative "Exigir 2FA para administradores" abaixo.');
+            $pending = $s['require_2fa_admins'] || !in_array(false, array_map(fn ($r) => (bool) $r['req'], $noMfa), true);
+            $this->add('warn', 'Contas', count($noMfa) . ' administrador(es) sem verificação em duas etapas', $list,
+                $pending ? 'O 2FA já é obrigatório para eles: configuram no próximo login.'
+                    : 'Recomendado: cada administrador ativa em Segurança da conta, ou marque "Exigir 2FA" no cadastro do usuário.');
         } else {
             $this->add('ok', 'Contas', 'Todos os administradores usam verificação em duas etapas');
         }
         $s['require_2fa_admins']
             ? $this->add('ok', 'Contas', '2FA obrigatório para administradores')
-            : $this->add('warn', 'Contas', '2FA não é obrigatório para administradores', '', 'Ative "Exigir 2FA para administradores" abaixo.');
+            : $this->add('info', 'Contas', '2FA opcional para administradores', 'O 2FA pode ser exigido por usuário (Usuários → Editar → "Exigir verificação em duas etapas") ou para todo o perfil abaixo.');
+        $ldap = \OpenGraph\Auth\Ldap::settings();
+        if (!empty($ldap['enabled'])) {
+            if (($ldap['encryption'] ?? '') === 'none') {
+                $this->add('crit', 'Contas', 'Login do Active Directory sem criptografia', 'As senhas do Windows trafegam em texto claro até o controlador de domínio.', 'Use LDAPS (636) ou STARTTLS em Administração → Active Directory.');
+            } elseif (empty($ldap['verify_tls'])) {
+                $this->add('warn', 'Contas', 'Certificado do Active Directory não é validado', '', 'Instale a CA interna no servidor (update-ca-certificates) e marque "Validar o certificado".');
+            } else {
+                $this->add('ok', 'Contas', 'Login do Active Directory com TLS validado');
+            }
+        }
 
         $supers = (int) $this->db()->scalar("SELECT count(*) FROM users WHERE is_active AND role = 'super_admin'");
         if ($supers > 3) {

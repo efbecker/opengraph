@@ -58,7 +58,9 @@ final class Auth
         }
         $u = Database::get()->one(
             // to_jsonb(): keeps working before migration 0004 (2FA columns) is applied.
-            "SELECT id, email, name, role, is_active, session_version, to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at
+            "SELECT id, email, name, role, is_active, session_version, to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at,
+                    to_jsonb(users) ->> 'require_2fa' AS require_2fa, to_jsonb(users) ->> 'must_change_password' AS must_change_password,
+                    COALESCE(to_jsonb(users) ->> 'auth_source', 'local') AS auth_source, to_jsonb(users) ->> 'username' AS username
                FROM users WHERE id = :id",
             ['id' => (int) $id]
         );
@@ -161,7 +163,25 @@ final class Auth
             'role' => $u['role'],
             'tenant_ids' => $u['tenant_ids'] ?? [],
             'mfa_enabled' => !empty($u['totp_enabled_at']),
-            'mfa_required' => isset($u['role']) && TwoFactor::requiredFor((string) $u['role']),
+            'mfa_required' => isset($u['role']) && TwoFactor::requiredForUser($u),
+            'auth_source' => $u['auth_source'] ?? 'local',
+            'username' => $u['username'] ?? null,
         ];
+    }
+
+    /** First access with default credentials: the password must be replaced before anything else. */
+    public static function mustChangePassword(array $u): bool
+    {
+        return TwoFactor::flag($u['must_change_password'] ?? null) && ($u['auth_source'] ?? 'local') === 'local';
+    }
+
+    /** Normalises a login name: lower case, "DOMINIO\\usuario" → "usuario". */
+    public static function normaliseLogin(string $login): string
+    {
+        $login = strtolower(trim($login));
+        if (str_contains($login, '\\')) {
+            $login = substr($login, strrpos($login, '\\') + 1);
+        }
+        return $login;
     }
 }
