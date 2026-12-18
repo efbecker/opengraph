@@ -10,8 +10,8 @@ include __DIR__ . '/partials/head.php';
   <?php if (\OpenGraph\Branding\Branding::get()['tagline'] !== ''): ?><p class="muted center"><?= e(\OpenGraph\Branding\Branding::get()['tagline']) ?></p><?php endif; ?>
   <form id="login-form" class="form" novalidate>
     <input type="hidden" name="next" value="<?= e($next) ?>">
-    <label>E-mail
-      <input type="email" name="email" autocomplete="username" required autofocus>
+    <label>Usuário ou e-mail
+      <input type="text" name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
     </label>
     <label>Senha
       <input type="password" name="password" autocomplete="current-password" required>

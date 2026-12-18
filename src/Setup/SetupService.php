@@ -92,11 +92,21 @@ final class SetupService
             if ($exists) {
                 $log('warn', "Usuário $email já existe; mantido sem alterações.");
             } else {
-                $conn->run(
-                    "INSERT INTO users (email, name, password_hash, role) VALUES (:e, :n, :p, 'super_admin')",
+                $id = (int) $conn->scalar(
+                    "INSERT INTO users (email, name, password_hash, role) VALUES (:e, :n, :p, 'super_admin') RETURNING id",
                     ['e' => $email, 'n' => trim((string) ($admin['name'] ?? 'Administrador')) ?: 'Administrador', 'p' => Auth::passwordHash((string) $admin['password'])]
                 );
-                $log('ok', "Super Admin $email criado (hash Argon2id).");
+                // Default first access created by install.sh: login "admin", password replaced on the first login.
+                if (!empty($admin['username'])) {
+                    $conn->run(
+                        'UPDATE users SET username = :u WHERE id = :id AND NOT EXISTS (SELECT 1 FROM users WHERE username = :u2)',
+                        ['u' => strtolower((string) $admin['username']), 'u2' => strtolower((string) $admin['username']), 'id' => $id]
+                    );
+                }
+                if (!empty($admin['must_change_password'])) {
+                    $conn->run('UPDATE users SET must_change_password = true WHERE id = :id', ['id' => $id]);
+                }
+                $log('ok', "Super Admin $email criado (hash Argon2id)" . (!empty($admin['username']) ? ", login \"{$admin['username']}\"" : '') . '.');
             }
         } elseif (!$hasSuper) {
             throw new \InvalidArgumentException('Informe os dados do primeiro Super Admin.');

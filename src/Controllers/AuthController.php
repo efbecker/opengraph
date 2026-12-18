@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OpenGraph\Controllers;
 
 use OpenGraph\Auth\Auth;
+use OpenGraph\Auth\Ldap;
 use OpenGraph\Auth\TwoFactor;
 use OpenGraph\Core\Audit;
 use OpenGraph\Core\Env;
@@ -39,6 +40,10 @@ final class AuthController extends Controller
     public static function landing(array $user, string $next): string
     {
         $next = self::safeNext($next);
+        if (Auth::mustChangePassword($user)) {
+            $after = str_starts_with($next, '/account/security') ? '/dashboards' : $next;
+            return '/account/security?change_password=1&next=' . rawurlencode($after);
+        }
         if (TwoFactor::mustEnroll($user)) {
             $after = str_starts_with($next, '/account/security') ? '/dashboards' : $next;
             return '/account/security?enroll=1&next=' . rawurlencode($after);
@@ -57,44 +62,57 @@ final class AuthController extends Controller
         $limiter = new RateLimiter($this->db());
         $ip = $req->ip();
         if (($wait = $limiter->ipBlockedFor($ip)) > 0) {
-            SecurityLog::authFailure($ip, (string) $req->input('email', ''), 'ip_blocked');
+            SecurityLog::authFailure($ip, (string) $req->input('login', $req->input('email', '')), 'ip_blocked');
             throw new HttpException(429, 'Muitas tentativas a partir deste IP. Tente novamente em ' . (int) ceil($wait / 60) . ' min.');
         }
-        $email = strtolower(trim((string) $req->input('email', '')));
+        $login = Auth::normaliseLogin((string) $req->input('login', $req->input('email', '')));
         $password = (string) $req->input('password', '');
-        if ($email === '' || $password === '' || strlen($password) > 1024) {
-            throw new HttpException(422, 'Informe e-mail e senha.');
+        if ($login === '' || $password === '' || strlen($password) > 1024 || strlen($login) > 254) {
+            throw new HttpException(422, 'Informe usuário (ou e-mail) e senha.');
         }
-        $user = $this->db()->one(
-            "SELECT id, email, name, role, password_hash, is_active, session_version, locked_until,
-                    to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at,
-                    (locked_until IS NOT NULL AND locked_until > now()) AS locked,
-                    GREATEST(0, EXTRACT(EPOCH FROM (locked_until - now())))::int AS lock_secs
-               FROM users WHERE email = :e",
-            ['e' => $email]
-        );
-        $valid = password_verify($password, $user['password_hash'] ?? self::DUMMY_HASH);
-
+        $user = $this->findLoginUser($login);
+        // Rate limiting and audit always use the account e-mail when the account exists.
+        $email = $user ? (string) $user['email'] : $login;
+        $isLdap = $user && $user['auth_source'] === 'ldap';
+        $ldapResult = null;
         if ($user && $user['locked']) {
             $limiter->record($ip, $email, false);
             Audit::log($req, (int) $user['id'], 'auth.login_locked', 'user', $user['id']);
             SecurityLog::authFailure($ip, $email, 'account_locked');
             throw new HttpException(423, 'Conta temporariamente bloqueada por excesso de tentativas. Tente em ' . max(1, (int) ceil($user['lock_secs'] / 60)) . ' min.');
         }
+        if ($isLdap) {
+            if (!Ldap::enabled()) {
+                $limiter->record($ip, $email, false);
+                throw new HttpException(503, 'O login pelo Active Directory está desativado. Contate o administrador.');
+            }
+            $ldapResult = Ldap::fromSettings(null, $this->crypto())->authenticate((string) $user['username'], $password);
+            $valid = $ldapResult['ok'];
+            if ($ldapResult['reason'] === 'unavailable') {
+                Audit::log($req, (int) $user['id'], 'auth.ldap_unavailable', 'user', $user['id'], ['error' => $ldapResult['message']]);
+                throw new HttpException(503, $ldapResult['message']);
+            }
+        } else {
+            $valid = password_verify($password, $user['password_hash'] ?? self::DUMMY_HASH);
+        }
         if (!$user || !$valid) {
             $limiter->record($ip, $email, false);
             if ($user) {
                 $limiter->accountFailure((int) $user['id']);
             }
-            Audit::log($req, $user ? (int) $user['id'] : null, 'auth.login_failed', 'user', $user['id'] ?? null, ['email' => $email]);
-            SecurityLog::authFailure($ip, $email, $user ? 'bad_password' : 'unknown_user');
-            throw new HttpException(401, 'E-mail ou senha inválidos.');
+            $reason = $user ? ($isLdap ? 'ldap_' . $ldapResult['reason'] : 'bad_password') : 'unknown_user';
+            Audit::log($req, $user ? (int) $user['id'] : null, 'auth.login_failed', 'user', $user['id'] ?? null, ['login' => $login] + ($isLdap ? ['ldap' => $ldapResult['reason']] : []));
+            SecurityLog::authFailure($ip, $email, $reason);
+            // AD-specific states (expired, disabled, must change…) are only reported after a correct password.
+            $msg = $isLdap && !in_array($ldapResult['reason'], ['bad_credentials', 'not_found'], true)
+                ? $ldapResult['message'] : 'Usuário ou senha inválidos.';
+            throw new HttpException(401, $msg);
         }
         if (!$user['is_active']) {
             $limiter->record($ip, $email, false);
             throw new HttpException(403, 'Conta desativada. Contate o administrador.');
         }
-        if (password_needs_rehash($user['password_hash'], PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1])) {
+        if (!$isLdap && password_needs_rehash($user['password_hash'], PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1])) {
             $this->db()->run('UPDATE users SET password_hash = :h WHERE id = :id', ['h' => Auth::passwordHash($password), 'id' => $user['id']]);
         }
         $next = self::safeNext((string) $req->input('next', ''));
@@ -110,6 +128,45 @@ final class AuthController extends Controller
         }
         $this->completeLogin($req, $user, $ip, $email, 'password');
         Response::json(['ok' => true, 'redirect' => self::landing($user, $next)]);
+    }
+
+    /**
+     * Account for the typed login: e-mail, user name, "DOMINIO\\usuario" (already
+     * normalised) or "usuario@dominio-do-ad" for AD accounts.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function findLoginUser(string $login): ?array
+    {
+        $cols = "id, email, name, role, password_hash, is_active, session_version, locked_until,
+                 to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at,
+                 to_jsonb(users) ->> 'require_2fa' AS require_2fa,
+                 to_jsonb(users) ->> 'must_change_password' AS must_change_password,
+                 COALESCE(to_jsonb(users) ->> 'auth_source', 'local') AS auth_source,
+                 to_jsonb(users) ->> 'username' AS username,
+                 (locked_until IS NOT NULL AND locked_until > now()) AS locked,
+                 GREATEST(0, EXTRACT(EPOCH FROM (locked_until - now())))::int AS lock_secs";
+        $user = $this->db()->one("SELECT $cols FROM users WHERE email = :e", ['e' => $login]);
+        if ($user || !$this->hasUsernames()) {
+            return $user;
+        }
+        $user = $this->db()->one("SELECT $cols FROM users WHERE username = :u", ['u' => $login]);
+        if (!$user && str_contains($login, '@')) {
+            // UPN typed (joao.silva@empresa.local) for an AD account.
+            $user = $this->db()->one(
+                "SELECT $cols FROM users WHERE username = :u AND auth_source = 'ldap'",
+                ['u' => substr($login, 0, strpos($login, '@'))]
+            );
+        }
+        return $user;
+    }
+
+    /** False before migration 0009 (no users.username column yet). */
+    private function hasUsernames(): bool
+    {
+        return (bool) $this->db()->scalar(
+            "SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'username' AND table_schema = current_schema()"
+        );
     }
 
     /** Second step of the login: TOTP code or a recovery code. */
@@ -131,8 +188,11 @@ final class AuthController extends Controller
             throw new HttpException(422, 'Código inválido.');
         }
         $user = $this->db()->one(
-            'SELECT id, email, name, role, is_active, session_version, (locked_until IS NOT NULL AND locked_until > now()) AS locked
-               FROM users WHERE id = :id',
+            "SELECT id, email, name, role, is_active, session_version, (locked_until IS NOT NULL AND locked_until > now()) AS locked,
+                    to_jsonb(users) ->> 'totp_enabled_at' AS totp_enabled_at, to_jsonb(users) ->> 'require_2fa' AS require_2fa,
+                    to_jsonb(users) ->> 'must_change_password' AS must_change_password,
+                    COALESCE(to_jsonb(users) ->> 'auth_source', 'local') AS auth_source
+               FROM users WHERE id = :id",
             ['id' => $p['uid']]
         );
         if (!$user || !$user['is_active'] || $user['locked'] || (int) $user['session_version'] !== (int) $p['sv']) {
@@ -200,8 +260,12 @@ final class AuthController extends Controller
         if ($limiter->ipBlockedFor($req->ip()) > 0 || $limiter->tooMany($req->ip(), $email, 3, 15)) {
             throw new HttpException(429, 'Muitas solicitações. Aguarde alguns minutos.');
         }
-        $user = $this->db()->one('SELECT id, name, email, is_active FROM users WHERE email = :e', ['e' => $email]);
-        if (!$user || !$user['is_active']) {
+        $user = $this->db()->one(
+            "SELECT id, name, email, is_active, COALESCE(to_jsonb(users) ->> 'auth_source', 'local') AS auth_source FROM users WHERE email = :e",
+            ['e' => $email]
+        );
+        // AD accounts: the password lives in the Active Directory, there is nothing to reset here.
+        if (!$user || !$user['is_active'] || $user['auth_source'] !== 'local') {
             usleep(random_int(150000, 400000));
             Response::json($generic);
         }
@@ -237,8 +301,9 @@ final class AuthController extends Controller
             return null;
         }
         return $this->db()->one(
-            'SELECT pr.id, pr.user_id, u.email FROM password_resets pr JOIN users u ON u.id = pr.user_id
-              WHERE pr.token_hash = :h AND pr.used_at IS NULL AND pr.expires_at > now() AND u.is_active',
+            "SELECT pr.id, pr.user_id, u.email FROM password_resets pr JOIN users u ON u.id = pr.user_id
+              WHERE pr.token_hash = :h AND pr.used_at IS NULL AND pr.expires_at > now() AND u.is_active
+                AND COALESCE(to_jsonb(u) ->> 'auth_source', 'local') = 'local'",
             ['h' => hash('sha256', $token)]
         );
     }
@@ -267,12 +332,22 @@ final class AuthController extends Controller
             // session_version++ invalidates every active session of this user.
             $db->run(
                 'UPDATE users SET password_hash = :h, session_version = session_version + 1, failed_logins = 0,
-                        locked_until = NULL, password_changed_at = now() WHERE id = :id',
+                        locked_until = NULL, password_changed_at = now()' . self::clearMustChange() . ' WHERE id = :id',
                 ['h' => Auth::passwordHash($password), 'id' => $row['user_id']]
             );
         });
         Audit::log($req, (int) $row['user_id'], 'auth.password_reset', 'user', $row['user_id']);
         Response::json(['ok' => true, 'message' => 'Senha redefinida. Todas as sessões anteriores foram encerradas.', 'redirect' => '/login']);
+    }
+
+    /** SQL fragment that clears the "change on first access" flag (column from migration 0009). */
+    private static function clearMustChange(): string
+    {
+        static $has = null;
+        $has ??= (bool) \OpenGraph\Core\Database::get()->scalar(
+            "SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'must_change_password' AND table_schema = current_schema()"
+        );
+        return $has ? ', must_change_password = false' : '';
     }
 
     public function me(Request $req): void
@@ -285,6 +360,9 @@ final class AuthController extends Controller
     {
         $u = Auth::require($req);
         Session::verifyCsrf($req);
+        if (($u['auth_source'] ?? 'local') !== 'local') {
+            throw new HttpException(422, 'Sua senha é a do Active Directory (Windows). Troque-a pelo Windows ou com o suporte de TI.');
+        }
         $current = (string) $req->input('current_password', '');
         $new = (string) $req->input('password', '');
         $hash = (string) $this->db()->scalar('SELECT password_hash FROM users WHERE id = :id', ['id' => $u['id']]);
@@ -292,9 +370,12 @@ final class AuthController extends Controller
             throw new HttpException(422, 'Senha atual incorreta.');
         }
         Auth::validatePasswordStrength($new);
+        if (hash_equals($current, $new)) {
+            throw new HttpException(422, 'A nova senha deve ser diferente da atual.');
+        }
         $row = $this->db()->one(
-            'UPDATE users SET password_hash = :h, session_version = session_version + 1, password_changed_at = now()
-              WHERE id = :id RETURNING id, session_version',
+            'UPDATE users SET password_hash = :h, session_version = session_version + 1, password_changed_at = now()'
+            . self::clearMustChange() . ' WHERE id = :id RETURNING id, session_version',
             ['h' => Auth::passwordHash($new), 'id' => $u['id']]
         );
         Auth::login($row); // keep this session, drop all others

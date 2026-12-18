@@ -26,15 +26,23 @@
 # As opções ficam salvas em /etc/opengraph/install.conf: para atualizar basta
 #   curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash
 #
+# Primeira instalação (padrão): instala o PostgreSQL local, configura tudo sozinho e
+# cria o primeiro acesso (login "admin" + senha aleatória, trocada no primeiro login).
+# Credenciais exibidas no final e salvas em /root/opengraph-first-access.txt.
+#   --admin-email EMAIL   e-mail do primeiro acesso (padrão admin@DOMINIO)
+#   --setup-wizard        não configura sozinho: usa o assistente web /setup (banco remoto/SSH)
+#
 # Installs Apache2 + PHP-FPM 8.4 + extensions, deploys the code to APP_DIR with
 # least-privilege permissions, configures the Apache virtual host with security
-# headers and prints the one-time setup token for the web wizard (/setup).
+# headers and creates the first access (or prints the setup token for /setup).
 # =============================================================================
 set -Eeuo pipefail
 
 APP_DIR="/var/www/opengraph"
 DOMAIN="$(hostname -f 2>/dev/null || hostname)"
 WITH_LOCAL_DB=0
+AUTO_SETUP=1
+ADMIN_EMAIL=""
 FORCE=0
 SSL_CERT="/etc/ssl/certs/ssl-cert-snakeoil.pem"
 SSL_KEY="/etc/ssl/private/ssl-cert-snakeoil.key"
@@ -87,13 +95,16 @@ trap 'die "Falha na linha $LINENO: $BASH_COMMAND"' ERR
 
 usage() {
   cat <<'USAGE'
-Uso: install.sh [--domain FQDN] [--with-local-db] [--app-dir DIR] [--cert PEM --key PEM]
+Uso: install.sh [--domain FQDN] [--admin-email EMAIL] [--setup-wizard] [--with-local-db]
+                [--app-dir DIR] [--cert PEM --key PEM]
                 [--ref BRANCH|TAG] [--repo OWNER/NAME] [--force]
                 [--behind-proxy [--http-port N] [--trusted-proxies "CIDR,CIDR"]] [--no-behind-proxy]
                 [--restrict-origin [--allow-cidr "CIDR,CIDR"]] [--no-restrict-origin]
                 [--harden] [--auto-updates] [--fail2ban] [--backup [--backup-keep DIAS] [--backup-dir DIR]]
                 [--no-auto-updates] [--no-fail2ban] [--no-backup] [--self-signed]
                 [--no-web-update]   (desliga o botão "Atualizar agora" do painel)
+Primeira instalação: cria o banco local e o primeiro acesso (login "admin", senha em
+/root/opengraph-first-access.txt). --setup-wizard usa o assistente /setup no lugar.
 As opções ficam salvas em /etc/opengraph/install.conf e valem para as próximas execuções.
 One-liner: curl -fsSL https://raw.githubusercontent.com/efbecker/opengraph/main/install.sh | sudo bash -s -- --domain noc.example.com
 USAGE
@@ -105,6 +116,8 @@ while [[ $# -gt 0 ]]; do
     --domain) DOMAIN="$2"; shift 2 ;;
     --app-dir) APP_DIR="$2"; shift 2 ;;
     --with-local-db) WITH_LOCAL_DB=1; shift ;;
+    --setup-wizard) AUTO_SETUP=0; shift ;;
+    --admin-email) ADMIN_EMAIL="$2"; shift 2 ;;
     --cert) SSL_CERT="$2"; CUSTOM_CERT=1; shift 2 ;;
     --key) SSL_KEY="$2"; CUSTOM_CERT=1; shift 2 ;;
     --self-signed) SSL_CERT="/etc/ssl/certs/ssl-cert-snakeoil.pem"; SSL_KEY="/etc/ssl/private/ssl-cert-snakeoil.key"; CUSTOM_CERT=0; shift ;;
@@ -143,6 +156,7 @@ done
 [[ "$BACKUP_KEEP" =~ ^[0-9]+$ && "$BACKUP_KEEP" -ge 1 && "$BACKUP_KEEP" -le 365 ]] || die "--backup-keep inválido (1-365)."
 [[ "$BACKUP_DIR" == /* && "$BACKUP_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--backup-dir deve ser um caminho absoluto simples."
 [[ "$APP_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || die "--app-dir contém caracteres inválidos."
+[[ -z "$ADMIN_EMAIL" || "$ADMIN_EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "--admin-email inválido: $ADMIN_EMAIL"
 [[ $CUSTOM_CERT -eq 0 || ( -f "$SSL_CERT" && -f "$SSL_KEY" ) ]] || die "Certificado/chave não encontrados: $SSL_CERT / $SSL_KEY"
 [[ $LOADED_CONF -eq 1 ]] && c_ok "Opções da instalação anterior carregadas de $CONF_FILE."
 
@@ -160,7 +174,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
   apache2 ssl-cert ca-certificates curl rsync openssl \
-  php-fpm php-cli php-pgsql php-curl php-mbstring php-xml php-intl php-opcache php-readline \
+  php-fpm php-cli php-pgsql php-curl php-mbstring php-xml php-intl php-opcache php-readline php-ldap \
   postgresql-client
 PHPV="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"
 PHP_SOCK="/run/php/php${PHPV}-fpm.sock"
@@ -334,6 +348,16 @@ fi
 
 # ----------------------------------------------------------------------------- optional local DB
 DB_SUMMARY=""
+FIRST_ACCESS=""
+# Fresh server: configure everything here (local PostgreSQL + first access), no wizard.
+FRESH_AUTO=0
+if [[ $AUTO_SETUP -eq 1 && ! -f "$APP_DIR/config/.env" ]]; then
+  FRESH_AUTO=1
+  WITH_LOCAL_DB=1
+fi
+if [[ $WITH_LOCAL_DB -eq 1 && -f "$APP_DIR/config/.env" ]]; then
+  WITH_LOCAL_DB=0   # already configured: never touch the database role/password again
+fi
 if [[ $WITH_LOCAL_DB -eq 1 ]]; then
   c_info "Instalando PostgreSQL local…"
   apt-get install -y -q postgresql postgresql-contrib
@@ -352,6 +376,41 @@ SQL
   printf 'host=127.0.0.1\nport=5432\ndatabase=opengraph\nuser=opengraph_app\npassword=%s\n' "$DB_PASS" > /root/opengraph-db-credentials.txt
   DB_SUMMARY="Banco local criado. Credenciais em /root/opengraph-db-credentials.txt (modo 0600)."
   c_ok "$DB_SUMMARY"
+fi
+
+# ----------------------------------------------------------------------------- first access (fresh install)
+if [[ $FRESH_AUTO -eq 1 ]]; then
+  c_info "Configurando o OpenGraph e criando o primeiro acesso…"
+  if [[ -z "$ADMIN_EMAIL" ]]; then
+    if [[ "$DOMAIN" == *.* ]]; then ADMIN_EMAIL="admin@${DOMAIN}"; else ADMIN_EMAIL="admin@opengraph.local"; fi
+  fi
+  TZ_NAME="$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo UTC)"
+  [[ "$TZ_NAME" =~ ^[A-Za-z0-9_/+-]+$ ]] || TZ_NAME="UTC"
+  SETUP_JSON="$(printf '{"db":{"host":"127.0.0.1","port":5432,"name":"opengraph","user":"opengraph_app","password":"%s","sslmode":"prefer"},"app_url":"https://%s","timezone":"%s","admin_email":"%s"}' \
+    "$DB_PASS" "$DOMAIN" "$TZ_NAME" "${ADMIN_EMAIL,,}")"
+  if SETUP_OUT="$(printf '%s' "$SETUP_JSON" | runuser -u www-data -- php "$APP_DIR/bin/auto-setup.php")"; then
+    RESULT="$(printf '%s\n' "$SETUP_OUT" | tail -n 1)"
+    ADMIN_PW="$(printf '%s' "$RESULT" | php -r '$j = json_decode(stream_get_contents(STDIN), true); echo $j["password"] ?? "";')"
+    if [[ -n "$ADMIN_PW" ]]; then
+      ( umask 077
+      {
+        echo "OpenGraph — primeiro acesso ($(date '+%Y-%m-%d %H:%M'))"
+        echo "URL:     https://${DOMAIN}/login"
+        echo "Usuário: admin   (ou ${ADMIN_EMAIL,,})"
+        echo "Senha:   ${ADMIN_PW}"
+        echo
+        echo "A senha deve ser trocada no primeiro login. O 2FA é opcional e pode ser ativado depois."
+      } > /root/opengraph-first-access.txt )
+      FIRST_ACCESS="$ADMIN_PW"
+      c_ok "Primeiro acesso criado (login \"admin\")."
+    else
+      c_ok "Banco já tinha contas de uma instalação anterior; elas foram mantidas."
+    fi
+  else
+    c_warn "Configuração automática falhou (veja acima). Conclua pelo assistente https://${DOMAIN}/setup."
+    FRESH_AUTO=0
+  fi
+  unset SETUP_JSON SETUP_OUT RESULT ADMIN_PW
 fi
 
 # ----------------------------------------------------------------------------- state dir, timers
@@ -494,7 +553,7 @@ fi
 if [[ $BACKUP -eq 1 ]]; then
   install -d -m 0700 -o root -g root "$BACKUP_DIR"
   systemctl enable --now opengraph-backup.timer >/dev/null 2>&1 || c_warn "Não foi possível ativar opengraph-backup.timer."
-  if [[ -f "$APP_DIR/config/.env" ]]; then
+  if [[ -f "$APP_DIR/config/.env" && $FRESH_AUTO -eq 0 ]]; then
     c_info "Backup do banco antes de atualizar…"
     if php "$APP_DIR/bin/backup.php" --dir "$BACKUP_DIR" --keep "$BACKUP_KEEP"; then
       c_ok "Backup em ${BACKUP_DIR} (diário às 02:30, retenção de ${BACKUP_KEEP} dias)."
@@ -514,7 +573,7 @@ fi
 
 # ----------------------------------------------------------------------------- migrations (upgrade)
 # Reinstalação/atualização de um OpenGraph já configurado: aplica migrations pendentes.
-if [[ -f "$APP_DIR/config/.env" ]]; then
+if [[ -f "$APP_DIR/config/.env" && $FRESH_AUTO -eq 0 ]]; then
   c_info "Aplicando migrations pendentes do banco…"
   if runuser -u www-data -- php "$APP_DIR/bin/migrate.php"; then
     c_ok "Banco de dados atualizado."
@@ -563,8 +622,16 @@ php "$APP_DIR/bin/host-status.php" --no-apt-update >/dev/null 2>&1 || c_warn "Co
 echo
 echo "============================================================================="
 c_ok "OpenGraph instalado em ${APP_DIR}"
-echo "   Acesse:            https://${DOMAIN}/setup"
-[[ -n "$TOKEN" ]] && echo "   Token de instalação: ${TOKEN}   (também em ${APP_DIR}/config/setup.token)"
+if [[ -n "$FIRST_ACCESS" ]]; then
+  echo "   Acesse:            https://${DOMAIN}/login"
+  echo "   Primeiro acesso:   usuário admin   senha ${FIRST_ACCESS}"
+  echo "                      (troca de senha obrigatória no primeiro login; cópia em /root/opengraph-first-access.txt)"
+elif [[ -n "$TOKEN" ]]; then
+  echo "   Acesse:            https://${DOMAIN}/setup"
+  echo "   Token de instalação: ${TOKEN}   (também em ${APP_DIR}/config/setup.token)"
+else
+  echo "   Acesse:            https://${DOMAIN}/login"
+fi
 [[ -n "$DB_SUMMARY" ]] && echo "   ${DB_SUMMARY}"
 echo "   IP deste servidor (para o pg_hba remoto): $(hostname -I 2>/dev/null | awk '{print $1}')/32"
 echo "   Segurança: Administração → Segurança e Atualizações (checklist completo)."

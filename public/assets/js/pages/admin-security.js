@@ -176,7 +176,8 @@ export async function renderSecurity(body) {
       <form class="form" id="sec-policy">
         <label class="inline"><input type="checkbox" name="require_2fa_admins" ${raw(s.settings.require_2fa_admins ? 'checked' : '')}> Exigir 2FA para administradores (Super Admin e Client Admin)</label>
         <label class="inline"><input type="checkbox" name="require_2fa_viewers" ${raw(s.settings.require_2fa_viewers ? 'checked' : '')}> Exigir 2FA também para NOC Viewers</label>
-        <p class="hint">Quem ainda não configurou é levado para a tela de configuração no próximo acesso. TVs em modo kiosk costumam usar contas NOC Viewer: exigir 2FA delas obriga digitar um código a cada login.</p>
+        <p class="hint">Por padrão o 2FA é opcional: ninguém é obrigado a configurar no primeiro acesso. Para exigir de um usuário específico (por exemplo, um usuário de cliente), marque "Exigir verificação em duas etapas" no cadastro dele em Usuários. As opções acima exigem de um perfil inteiro.
+          Quem ainda não configurou é levado para a tela de configuração no próximo acesso. TVs em modo kiosk costumam usar contas NOC Viewer: exigir 2FA delas obriga digitar um código a cada login.</p>
         <div><button class="btn primary" type="submit">Salvar política</button></div>
       </form>
     </div>

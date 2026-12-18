@@ -64,10 +64,25 @@ final class TwoFactor
         return $role === 'noc_viewer' ? $s['require_2fa_viewers'] : $s['require_2fa_admins'];
     }
 
+    /**
+     * 2FA required for this user: set on the user by an administrator
+     * (Administração → Usuários → "Exigir 2FA") or by the role policy.
+     */
+    public static function requiredForUser(array $user): bool
+    {
+        return self::flag($user['require_2fa'] ?? null) || self::requiredFor((string) ($user['role'] ?? ''));
+    }
+
+    /** Boolean column read either as a PHP bool or as to_jsonb() text ('true'/'false'). */
+    public static function flag(mixed $v): bool
+    {
+        return $v === true || $v === 't' || $v === 'true' || $v === 1 || $v === '1';
+    }
+
     /** True when the signed-in user must enrol before using the application. */
     public static function mustEnroll(array $user): bool
     {
-        return empty($user['totp_enabled_at']) && self::requiredFor((string) $user['role']);
+        return empty($user['totp_enabled_at']) && self::requiredForUser($user);
     }
 
     // ------------------------------------------------------------------ enrolment

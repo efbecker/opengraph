@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OpenGraph\Controllers;
 
 use OpenGraph\Auth\Auth;
+use OpenGraph\Auth\Ldap;
 use OpenGraph\Auth\TwoFactor;
 use OpenGraph\Core\Audit;
 use OpenGraph\Core\HttpException;
@@ -30,12 +31,13 @@ final class AccountController extends Controller
             Response::redirect('/login?next=/account/security');
         }
         $must = TwoFactor::mustEnroll($u);
-        if (!$must && isset($req->query['enroll'])) {
+        $changePw = Auth::mustChangePassword($u);
+        if (!$must && !$changePw && (isset($req->query['enroll']) || isset($req->query['change_password']))) {
             // Sent here by an old redirect, but the policy does not require 2FA for this user.
             $next = AuthController::safeNext((string) ($req->query['next'] ?? ''));
             Response::redirect(str_starts_with($next, '/account/security') ? '/dashboards' : $next);
         }
-        Response::view('account', ['user' => $u, 'mustEnroll' => $must]);
+        Response::view('account', ['user' => $u, 'mustEnroll' => $must && !$changePw, 'mustChangePassword' => $changePw]);
     }
 
     public function status(Request $req): void
@@ -45,7 +47,10 @@ final class AccountController extends Controller
         Response::json([
             'enabled' => !empty($u['totp_enabled_at']),
             'enabled_at' => $u['totp_enabled_at'] ?? null,
-            'required' => TwoFactor::requiredFor((string) $u['role']),
+            'required' => TwoFactor::requiredForUser($u),
+            'required_by_admin' => TwoFactor::flag($u['require_2fa'] ?? null),
+            'must_change_password' => Auth::mustChangePassword($u),
+            'auth_source' => $u['auth_source'] ?? 'local',
             'available' => TwoFactor::settings()['available'],
             'recovery_left' => !empty($u['totp_enabled_at']) ? $tf->remainingRecoveryCodes((int) $u['id']) : 0,
         ]);
@@ -98,12 +103,20 @@ final class AccountController extends Controller
     {
         $u = Auth::require($req);
         Session::verifyCsrf($req);
-        if (TwoFactor::requiredFor((string) $u['role'])) {
+        if (TwoFactor::requiredForUser($u)) {
             throw new HttpException(422, 'A política de segurança exige verificação em duas etapas para o seu perfil. Para trocar de celular, gere novos códigos ou peça a um administrador para resetar o 2FA.');
         }
-        $hash = (string) $this->db()->scalar('SELECT password_hash FROM users WHERE id = :id', ['id' => $u['id']]);
-        if (!password_verify((string) $req->input('password', ''), $hash)) {
-            throw new HttpException(422, 'Senha atual incorreta.');
+        $password = (string) $req->input('password', '');
+        if (($u['auth_source'] ?? 'local') === 'ldap') {
+            // AD account: the current password is checked against the Active Directory.
+            if (!Ldap::fromSettings(null, $this->crypto())->authenticate((string) $u['username'], $password)['ok']) {
+                throw new HttpException(422, 'Senha atual incorreta.');
+            }
+        } else {
+            $hash = (string) $this->db()->scalar('SELECT password_hash FROM users WHERE id = :id', ['id' => $u['id']]);
+            if (!password_verify($password, $hash)) {
+                throw new HttpException(422, 'Senha atual incorreta.');
+            }
         }
         $this->requireSecondFactor($req, $u);
         TwoFactor::make()->disable((int) $u['id'], false);
