@@ -22,6 +22,7 @@ const mode = () => $('input[name=mode]:checked').value;
 $$('input[name=mode]').forEach((r) => r.addEventListener('change', () => {
   $('#form-existing').hidden = mode() !== 'existing';
   $('#form-provision').hidden = mode() !== 'provision';
+  if ($('#form-local')) $('#form-local').hidden = mode() !== 'local';
 }));
 
 const authSel = $('#form-provision [name=auth_method]');
@@ -52,6 +53,7 @@ $('#btn-test-db').addEventListener('click', (ev) => withLoading(ev.currentTarget
 function validateStep(n) {
   if (n === 1 && $('#setup_token') && !token()) { toast('Informe o token de instalação.', 'warn'); return false; }
   if (n === 2) {
+    if (mode() === 'local') return true;
     const f = mode() === 'existing' ? $('#form-existing') : $('#form-provision');
     if (!f.reportValidity()) return false;
     if (mode() === 'provision') {
@@ -91,7 +93,7 @@ $('#btn-install').addEventListener('click', async () => {
     admin: admin.email ? { name: admin.name, email: admin.email, password: admin.password } : {},
   };
   if (mode() === 'existing') body.db = formData($('#form-existing'));
-  else body.ssh = formData($('#form-provision'));
+  else if (mode() === 'provision') body.ssh = formData($('#form-provision'));
 
   show(4);
   $('#install-log').innerHTML = '';
@@ -100,7 +102,7 @@ $('#btn-install').addEventListener('click', async () => {
   const bar = $('#install-bar');
   bar.classList.remove('err');
   bar.style.width = '3%';
-  const totalSteps = mode() === 'provision' ? 12 : 4;
+  const totalSteps = { provision: 12, local: 9 }[mode()] || 4;
   let steps = 0;
   let finished = false;
   try {

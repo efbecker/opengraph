@@ -61,14 +61,31 @@ $allOk = !in_array(false, array_column($requirements, 'ok'), true);
     <!-- STEP 2 -->
     <section class="card step" data-step="2" hidden>
       <h2>2. Banco de dados PostgreSQL</h2>
+      <?php $localDefault = $localDbAvailable && !$localDbRunning; ?>
       <div class="mode-switch">
-        <label class="mode-card"><input type="radio" name="mode" value="existing" checked>
-          <b>Banco local (127.0.0.1) ou já existente</b><span class="muted">Valida as credenciais e aplica as migrations.</span></label>
+        <?php if (!$installed): ?>
+        <label class="mode-card<?= $localDbAvailable ? '' : ' disabled' ?>"><input type="radio" name="mode" value="local" <?= $localDefault ? 'checked' : '' ?> <?= $localDbAvailable ? '' : 'disabled' ?>>
+          <b>Instalar PostgreSQL neste servidor</b><span class="muted"><?= $localDbAvailable
+            ? ($localDbRunning ? 'Já existe um PostgreSQL em 127.0.0.1:5432: o banco e o usuário do OpenGraph serão criados nele.' : 'Instala e configura o banco aqui mesmo (apt), só com acesso local, com log em tempo real.')
+            : 'Indisponível: rode o install.sh atualizado neste servidor para ativar.' ?></span></label>
+        <?php endif; ?>
+        <label class="mode-card"><input type="radio" name="mode" value="existing" <?= $localDefault ? '' : 'checked' ?>>
+          <b>Banco já existente</b><span class="muted">Local (127.0.0.1) ou em outro servidor: valida as credenciais e aplica as migrations.</span></label>
         <label class="mode-card"><input type="radio" name="mode" value="provision">
           <b>Provisionar novo servidor PostgreSQL</b><span class="muted">Debian 13 remoto via SSH + sudo, com log em tempo real.</span></label>
       </div>
 
-      <form id="form-existing" class="form grid-2" autocomplete="off">
+      <div id="form-local" <?= $localDefault ? '' : 'hidden' ?>>
+        <ul class="checklist">
+          <li class="ok"><span class="ic">✔</span>Pacotes <code>postgresql</code> e <code>postgresql-contrib</code> instalados via apt neste servidor</li>
+          <li class="ok"><span class="ic">✔</span>Banco <code>opengraph</code> (UTF8) e usuário <code>opengraph_app</code> sem privilégios extras</li>
+          <li class="ok"><span class="ic">✔</span>Senha aleatória de 32 caracteres gerada no próprio servidor e gravada no <code>config/.env</code></li>
+          <li class="ok"><span class="ic">✔</span>PostgreSQL ouvindo só em localhost: nada é exposto na rede</li>
+        </ul>
+        <p class="hint">A instalação roda no passo 4, com o log ao vivo. Para o banco em outro servidor, escolha "Provisionar novo servidor PostgreSQL".</p>
+      </div>
+
+      <form id="form-existing" class="form grid-2" autocomplete="off" <?= $localDefault ? 'hidden' : '' ?>>
         <label>Host <input name="host" value="127.0.0.1" required></label>
         <label>Porta <input name="port" type="number" value="5432" min="1" max="65535" required></label>
         <label>Banco <input name="name" value="opengraph" pattern="[a-z_][a-z0-9_]*" required></label>

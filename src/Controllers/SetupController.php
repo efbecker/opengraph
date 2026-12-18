@@ -10,6 +10,7 @@ use OpenGraph\Core\HttpException;
 use OpenGraph\Core\Request;
 use OpenGraph\Core\Response;
 use OpenGraph\Core\Session;
+use OpenGraph\Setup\LocalDbInstaller;
 use OpenGraph\Setup\Migrator;
 use OpenGraph\Setup\PostgresProvisioner;
 use OpenGraph\Setup\SetupService;
@@ -56,6 +57,8 @@ final class SetupController extends Controller
             'tokenRequired' => !$installed && SetupService::tokenRequired(),
             'appUrl' => Env::get('APP_URL') ?: $scheme . '://' . ($req->server['HTTP_HOST'] ?? 'localhost'),
             'serverIp' => $req->server['SERVER_ADDR'] ?? '',
+            'localDbAvailable' => !$installed && LocalDbInstaller::available(),
+            'localDbRunning' => !$installed && LocalDbInstaller::localServerRunning(),
         ]);
     }
 
@@ -116,7 +119,10 @@ final class SetupController extends Controller
         Session::verifyCsrf($req);
         $this->checkToken($req);
         $body = $req->json();
-        $mode = ($body['mode'] ?? 'existing') === 'provision' ? 'provision' : 'existing';
+        $mode = in_array($body['mode'] ?? '', ['provision', 'local'], true) ? (string) $body['mode'] : 'existing';
+        if ($mode === 'local' && Env::isInstalled()) {
+            throw new HttpException(409, 'A instalação automática do PostgreSQL local só está disponível antes da instalação.');
+        }
         $admin = (array) ($body['admin'] ?? []);
         $appUrl = trim((string) ($body['app_url'] ?? ''));
         if (!preg_match('#^https?://[^\s/]+#i', $appUrl)) {
@@ -135,6 +141,11 @@ final class SetupController extends Controller
                 $provisionOpts = PostgresProvisioner::validate((array) ($body['ssh'] ?? []));
             } catch (\InvalidArgumentException $e) {
                 throw new HttpException(422, $e->getMessage());
+            }
+            $db = null;
+        } elseif ($mode === 'local') {
+            if (!LocalDbInstaller::available()) {
+                throw new HttpException(409, 'Instalação do PostgreSQL local indisponível: rode o install.sh novamente neste servidor.');
             }
             $db = null;
         } else {
@@ -170,6 +181,9 @@ final class SetupController extends Controller
                 $p = new PostgresProvisioner($provisionOpts, $emit);
                 $p->run();
                 $db = $p->result;
+            } elseif ($mode === 'local') {
+                $emit('info', 'Modo: instalar PostgreSQL neste servidor (127.0.0.1, acesso só local).');
+                $db = (new LocalDbInstaller($emit))->run();
             } else {
                 $emit('info', 'Modo: banco local/existente.');
             }
