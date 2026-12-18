@@ -1,0 +1,11 @@
+# Installed by install.sh. Installs PostgreSQL on this server (fixed database/role,
+# random password) when requested by the /setup wizard. Log: __STATE_DIR__/localdb.log
+[Unit]
+Description=OpenGraph: instalação do PostgreSQL local pedida pelo /setup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/opengraph-local-db
+TimeoutStartSec=30min

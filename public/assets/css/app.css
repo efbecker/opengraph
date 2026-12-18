@@ -186,9 +186,10 @@ label.inline { flex-direction: row; align-items: center; gap: .45rem; color: var
 .checklist li { display: flex; gap: .6rem; align-items: baseline; }
 .checklist .ic { width: 1.2rem; }
 .checklist li.ok .ic { color: var(--ok); } .checklist li.fail .ic { color: var(--err); }
-.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; margin-bottom: 1.2rem; }
+.mode-switch { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .8rem; margin-bottom: 1.2rem; }
 .mode-card { border: 1px solid var(--line-2); border-radius: var(--radius); padding: .9rem 1rem .9rem 2.4rem; position: relative; cursor: pointer; color: var(--text); }
 .mode-card input { position: absolute; left: .9rem; top: 1.05rem; }
+.mode-card.disabled { opacity: .55; cursor: not-allowed; }
 .mode-card:has(input:checked) { border-color: var(--accent); background: rgba(79, 209, 197, .06); }
 .progress { height: 6px; background: var(--line); border-radius: 6px; overflow: hidden; }
 .progress .bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .4s; }

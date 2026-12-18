@@ -400,6 +400,28 @@ elif [[ -f /etc/systemd/system/opengraph-update.path ]]; then
   c_warn "Atualização pelo painel desativada (--no-web-update)."
 fi
 
+# ----------------------------------------------------------------------------- local DB from /setup
+# Before the wizard runs, the "Instalar PostgreSQL neste servidor" option needs root:
+# PHP (www-data) only drops a request file, a root path unit runs a fixed script that
+# takes no input. Once config/.env exists the units are removed again.
+if [[ ! -f "$APP_DIR/config/.env" ]]; then
+  install -d -m 0750 -o www-data -g www-data "$STATE_DIR/localdb-request"
+  sed -e "s#__STATE_DIR__#${STATE_DIR}#g" -e "s#__APP_DIR__#${APP_DIR}#g" \
+      "$APP_DIR/deploy/opengraph-local-db.sh" > /usr/local/sbin/.opengraph-local-db.new
+  chmod 0755 /usr/local/sbin/.opengraph-local-db.new
+  mv -f /usr/local/sbin/.opengraph-local-db.new /usr/local/sbin/opengraph-local-db
+  install_unit opengraph-localdb.service
+  install_unit opengraph-localdb.path
+  systemctl daemon-reload
+  systemctl enable opengraph-localdb.path >/dev/null 2>&1 && systemctl start opengraph-localdb.path >/dev/null 2>&1 \
+    || c_warn "Não foi possível ativar opengraph-localdb.path (instalação do banco local pelo /setup)."
+elif [[ -f /etc/systemd/system/opengraph-localdb.path ]]; then
+  systemctl disable --now opengraph-localdb.path >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/opengraph-localdb.path /etc/systemd/system/opengraph-localdb.service /usr/local/sbin/opengraph-local-db
+  rm -rf "$STATE_DIR/localdb-request" "$STATE_DIR/localdb-credentials.json"
+  systemctl daemon-reload
+fi
+
 # ----------------------------------------------------------------------------- automatic security updates
 if [[ $AUTO_UPDATES -eq 1 ]]; then
   c_info "Ativando atualizações automáticas de segurança (unattended-upgrades)…"

@@ -105,7 +105,9 @@ Depois acesse `https://noc.exemplo.com/setup`.
 
 Enquanto `config/.env` não existir, **toda rota redireciona para `/setup`**. São 4 passos: requisitos → banco → admin → instalação, com log em tempo real (NDJSON em streaming).
 
-**Modo 1: banco local/existente.** Testa credenciais, aplica as migrations, cria o Super Admin, gera a `APP_KEY` e grava o `.env` (0640).
+**Modo 0: instalar PostgreSQL neste servidor** (`src/Setup/LocalDbInstaller.php`). Vem marcado quando nada responde em `127.0.0.1:5432`. O PHP (www-data) só cria `/var/lib/opengraph/localdb-request/install.request`; o `opengraph-localdb.path` (instalado pelo `install.sh` enquanto não há `config/.env`) roda como root o script fixo `/usr/local/sbin/opengraph-local-db`, que não lê nada do www-data: `apt-get install postgresql postgresql-contrib`, `systemctl enable --now postgresql`, cria o role `opengraph_app` (sem privilégios extras) e o banco `opengraph` com senha aleatória de 32 caracteres gerada pelo root, e confirma o login em `127.0.0.1` (scram-sha-256). O PostgreSQL fica ouvindo só em localhost. O wizard mostra o log ao vivo (`localdb.log`), lê as credenciais (`localdb-credentials.json`, 0640 root:www-data) e segue com migrations, Super Admin e `.env`. Depois da instalação o script se recusa a rodar e o próximo `install.sh` remove as units.
+
+**Modo 1: banco já existente (local ou remoto).** Testa credenciais, aplica as migrations, cria o Super Admin, gera a `APP_KEY` e grava o `.env` (0640).
 
 **Modo 2: provisionar PostgreSQL remoto via SSH + sudo** (`src/Setup/PostgresProvisioner.php`):
 

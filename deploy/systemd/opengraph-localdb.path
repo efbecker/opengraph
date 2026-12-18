@@ -1,0 +1,12 @@
+# Installed by install.sh while OpenGraph is not configured yet. Fires
+# opengraph-localdb.service when the /setup wizard (PHP, www-data) asks to install
+# PostgreSQL on this server by creating the request file.
+[Unit]
+Description=OpenGraph: aguarda pedido de instalação do PostgreSQL local feito pelo /setup
+
+[Path]
+PathExists=__STATE_DIR__/localdb-request/install.request
+Unit=opengraph-localdb.service
+
+[Install]
+WantedBy=paths.target
