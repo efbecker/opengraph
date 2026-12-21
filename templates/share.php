@@ -4,6 +4,7 @@ use function OpenGraph\Core\e;
 $title = 'TV';
 $scripts = ['js/pages/tv.js'];
 $bodyClass = 'tv-page share-page';
+$headExtra = '<meta http-equiv="refresh" content="90">';
 include __DIR__ . '/partials/head.php';
 ?>
 <div class="tv-stage" id="tv-stage" data-share-token="<?= e($token) ?>">

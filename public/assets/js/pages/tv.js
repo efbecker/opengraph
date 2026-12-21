@@ -25,11 +25,35 @@ let remaining = 0;
 let hideTimer = null;
 let defaultInterval = 60;
 
+/** GET that gives up after 20 s: a request hanging forever must not freeze a TV. */
+async function getT(url) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 20000);
+  try {
+    return await get(url, { signal: ctl.signal });
+  } catch (e) {
+    if (e.name === 'AbortError') throw Object.assign(new Error('O servidor não respondeu.'), { status: 0 });
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Did the dashboard in this frame really load? (not a browser error page, nor a failed boot) */
+function healthy(f) {
+  try {
+    const d = f.contentDocument;
+    return !!d && !!d.getElementById('grid') && !d.querySelector('.dash-main > .alert.error');
+  } catch {
+    return false;
+  }
+}
+
 const sigOf = (r) => JSON.stringify(r.items.map((it) => [it.index, it.title, it.interval]));
 
 async function load() {
   if (SHARE) {
-    const r = await get(SHARE_API);
+    const r = await getT(SHARE_API);
     shareSig = sigOf(r);
     $('#tv-name').textContent = r.name;
     document.title = r.name;
@@ -73,8 +97,8 @@ function show(i) {
     // preload the following dashboard behind the visible one
     if (items.length > 1) preloadTimer = setTimeout(() => preload((idx + 1) % items.length), 1500);
   };
-  if (back.dataset.uid === it.uid && back.dataset.ready === '1') { swap(); return; }
-  if (back.dataset.uid === it.uid) { back.onload = () => { back.dataset.ready = '1'; setTimeout(swap, 800); }; return; }
+  if (back.dataset.uid === it.uid && back.dataset.ready === '1' && healthy(back)) { swap(); return; }
+  if (back.dataset.uid === it.uid && back.dataset.ready !== '1') { back.onload = () => { back.dataset.ready = '1'; setTimeout(swap, 800); }; return; }
   back.dataset.uid = it.uid;
   back.dataset.ready = '0';
   back.onload = () => { back.dataset.ready = '1'; setTimeout(swap, 800); };
@@ -83,7 +107,7 @@ function show(i) {
 
 function preload(i) {
   const back = frames[1 - front];
-  if (back.dataset.uid === items[i].uid) return;
+  if (back.dataset.uid === items[i].uid && (back.dataset.ready !== '1' || healthy(back))) return;
   back.dataset.uid = items[i].uid;
   back.dataset.ready = '0';
   back.onload = () => { back.dataset.ready = '1'; };
@@ -215,7 +239,14 @@ load().then((list) => {
     return;
   }
   $('#tv-list').innerHTML = items.map((it) => `<li><b>${esc(it.title)}</b> <span class="muted small">${esc(it.tenant || '')} · ${it.interval}s</span></li>`).join('');
-  if (SHARE) { watchShare(); start(false); return; }
+  if (SHARE) {
+    watchShare();
+    // Up and running: cancel the page's fallback reload (meta refresh in share.php, there for when
+    // this script never runs or the first request hangs). window.stop() would also abort loads in
+    // progress, so it runs before the dashboards start, once the fonts are in.
+    Promise.race([document.fonts?.ready, new Promise((r) => setTimeout(r, 3000))]).finally(() => { window.stop(); start(false); });
+    return;
+  }
   preload(0);
   // TVs that open this URL on boot have nobody to click: start by itself.
   let n = 10;
@@ -227,7 +258,11 @@ load().then((list) => {
     if (n <= 0) start(false);
   }, 1000);
 }).catch((e) => {
-  if (SHARE) { shareBlocked(e.message); watchShare(); return; }
+  if (SHARE) {
+    if ([403, 404, 410].includes(e.status)) { shareBlocked(e.message); watchShare(); return; }
+    shareOffline(); // server down, restarting or updating: try again shortly
+    return;
+  }
   $('#tv-name').textContent = 'Não foi possível abrir a playlist';
   $('#tv-list').innerHTML = `<li>${esc(e.message)}</li>`;
   toast(e.message, 'err');
@@ -247,14 +282,26 @@ function shareBlocked(msg) {
   document.body.dataset.blocked = '1';
 }
 
+function shareOffline() {
+  $('#tv-start').hidden = false;
+  $('#tv-name').textContent = 'Sem conexão com o servidor';
+  $('#tv-list').innerHTML = '<li>A TV volta sozinha assim que o servidor responder.</li>';
+  $('#tv-countdown').textContent = 'Tentando de novo em 30 s…';
+  setTimeout(() => location.reload(), 30000);
+}
+
 let watching = false;
 function watchShare() {
   if (watching) return;
   watching = true;
   setInterval(async () => {
     try {
-      const r = await get(SHARE_API);
-      if (document.body.dataset.blocked === '1' || sigOf(r) !== shareSig) location.reload();
+      const r = await getT(SHARE_API);
+      if (document.body.dataset.blocked === '1' || sigOf(r) !== shareSig) { location.reload(); return; }
+      // A dashboard that failed to load (server down when its turn came) is loaded again.
+      frames.forEach((f) => {
+        if (f.dataset.uid && f.dataset.ready === '1' && !healthy(f)) { f.dataset.ready = '0'; f.onload = () => { f.dataset.ready = '1'; }; f.src = f.src; }
+      });
     } catch (e) {
       if ([403, 404, 410].includes(e.status)) shareBlocked(e.message);
       // network errors: keep showing what is on screen and try again
