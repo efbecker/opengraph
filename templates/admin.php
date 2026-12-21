@@ -11,6 +11,7 @@ $groups = [
     'org' => ['Organização', array_filter([
         $super ? ['tenants', 'Clientes'] : null,
         ['users', 'Usuários'],
+        !empty($shareLinks) ? ['share', 'Links públicos'] : null,
     ])],
     'integrations' => ['Integrações', $super ? [
         ['zabbix', 'Zabbix'],

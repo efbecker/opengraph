@@ -28,7 +28,7 @@ final class AdminController extends Controller
         if (!Auth::canEdit($u)) {
             throw new HttpException(403, 'A Central do Administrador é restrita a administradores.');
         }
-        Response::view('admin', ['user' => $u]);
+        Response::view('admin', ['user' => $u, 'shareLinks' => (bool) \OpenGraph\Share\ShareLinks::manageableTenants($this->db(), $u) || Auth::isSuper($u)]);
     }
 
     // ------------------------------------------------------------------ tenants
@@ -37,11 +37,12 @@ final class AdminController extends Controller
     {
         $u = Auth::require($req);
         $rows = $this->db()->all(
-            'SELECT t.id, t.name, t.slug, t.description, t.is_active, t.created_at,
+            "SELECT t.id, t.name, t.slug, t.description, t.is_active, t.created_at,
+                    COALESCE((to_jsonb(t) ->> 'allow_share_links')::boolean, false) AS allow_share_links,
                     (SELECT count(*) FROM user_tenants ut WHERE ut.tenant_id = t.id) AS users,
                     (SELECT count(*) FROM dashboards d WHERE d.tenant_id = t.id) AS dashboards,
                     (SELECT count(*) FROM zabbix_connections z WHERE z.tenant_id = t.id) AS connections
-               FROM tenants t ORDER BY t.name'
+               FROM tenants t ORDER BY t.name"
         );
         $rows = array_values(array_filter($rows, fn ($t) => Auth::hasTenant($u, (int) $t['id'])));
         Response::json(['tenants' => $rows]);
@@ -73,7 +74,16 @@ final class AdminController extends Controller
             }
             throw $e;
         }
-        Audit::log($req, (int) $u['id'], 'tenant.save', 'tenant', $id, ['name' => $name], $id);
+        // Public links: may this client's Client Admins create them? (migration 0012)
+        $share = $this->bool($req, 'allow_share_links', false);
+        try {
+            $this->db()->run('UPDATE tenants SET allow_share_links = :a WHERE id = :id', ['a' => $share, 'id' => $id]);
+        } catch (\PDOException $e) {
+            if ($e->getCode() !== '42703') {
+                throw $e;
+            }
+        }
+        Audit::log($req, (int) $u['id'], 'tenant.save', 'tenant', $id, ['name' => $name, 'allow_share_links' => $share], $id);
         Response::json(['ok' => true, 'id' => $id]);
     }
 

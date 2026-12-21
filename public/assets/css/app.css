@@ -532,3 +532,22 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 .tls-files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; }
 .tls-files input[type=file] { width: 100%; }
 @media (max-width: 900px) { .tls-grid, .tls-files { grid-template-columns: 1fr; } }
+
+/* Admin → Links públicos */
+.share-form-card h3 { margin: 0 0 .3rem; }
+.share-form-card .label-text { display: block; font-size: .85rem; color: var(--muted); margin-bottom: .3rem; }
+.sl-dash-list { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .6rem; }
+.sl-dash { display: flex; justify-content: space-between; align-items: center; gap: .8rem; padding: .25rem 0; border-bottom: 1px solid var(--line); }
+.sl-dash:last-child { border-bottom: 0; }
+.sl-dash[hidden] { display: none; }
+.sl-dash input[type=number] { width: 5.5rem; text-align: right; }
+.sl-dash input[type=number]:disabled { opacity: .4; }
+.sl-pos { display: inline-grid; place-items: center; min-width: 1.3rem; height: 1.3rem; border-radius: 999px; background: var(--accent); color: #04121f; font-size: .72rem; font-weight: 700; margin-right: .2rem; }
+.sl-table .nowrap { white-space: nowrap; }
+.sl-table td { vertical-align: top; }
+
+/* Public link opened directly: why the data stopped */
+.share-status { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); z-index: 50; background: rgba(60, 12, 12, .95); border: 1px solid rgba(239, 68, 68, .5); color: #fecaca; padding: .6rem 1.1rem; border-radius: 10px; max-width: calc(100vw - 2rem); }
+.share-status[hidden] { display: none; }
+.share-page .tv-list { list-style: none; padding-left: 0; }
+.share-form-card .inline { white-space: nowrap; }

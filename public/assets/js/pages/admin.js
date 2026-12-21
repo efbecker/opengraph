@@ -10,6 +10,7 @@ import { renderTemplates } from './admin-templates.js';
 import { renderLdap } from './admin-ldap.js';
 import { renderCertificate } from './admin-certificate.js';
 import { renderMaintenance } from './admin-maintenance.js';
+import { renderShareLinks } from './admin-share.js';
 
 initShell();
 
@@ -34,7 +35,7 @@ async function renderTenants() {
     <div class="card"><table class="table">
       <thead><tr><th>Nome</th><th>Slug</th><th>Usuários</th><th>Dashboards</th><th>Conexões Zabbix</th><th>Status</th><th></th></tr></thead>
       <tbody>${tenants.length ? raw(tenants.map((t) => html`<tr>
-        <td><b>${t.name}</b><br><small class="muted">${t.description || ''}</small></td><td class="mono">${t.slug}</td>
+        <td><b>${t.name}</b>${raw(t.allow_share_links ? ' <span class="pill ok" title="Os Client Admins deste cliente podem criar links públicos">links públicos</span>' : '')}<br><small class="muted">${t.description || ''}</small></td><td class="mono">${t.slug}</td>
         <td>${t.users}</td><td>${t.dashboards}</td><td>${t.connections}</td>
         <td>${raw(t.is_active ? '<span class="pill ok">ativo</span>' : '<span class="pill err">inativo</span>')}</td>
         <td class="actions-cell"><button class="btn ghost sm" data-edit="${t.id}">Editar</button> <button class="btn danger sm" data-del="${t.id}">Excluir</button></td>
@@ -57,7 +58,8 @@ function tenantForm(t = null) {
       <label>Nome <input name="name" value="${t?.name || ''}" required maxlength="150"></label>
       <label>Slug <input name="slug" value="${t?.slug || ''}" pattern="[a-z0-9][a-z0-9-]*" placeholder="gerado automaticamente"></label>
       <label>Descrição <textarea name="description" rows="2">${t?.description || ''}</textarea></label>
-      <label class="inline"><input type="checkbox" name="is_active" ${raw(!t || t.is_active ? 'checked' : '')}> Ativo</label></form>`,
+      <label class="inline"><input type="checkbox" name="is_active" ${raw(!t || t.is_active ? 'checked' : '')}> Ativo</label>
+      <label class="inline"><input type="checkbox" name="allow_share_links" ${raw(t?.allow_share_links ? 'checked' : '')}> Permitir que os Client Admins deste cliente criem links públicos (sem senha) dos próprios dashboards</label></form>`,
     footer: '<button class="btn ghost" data-x>Cancelar</button><button class="btn primary" data-save>Salvar</button>',
   });
   m.el.querySelector('[data-x]').onclick = m.close;
@@ -312,7 +314,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), certificate: () => renderCertificate(body), audit: renderAudit, maintenance: () => renderMaintenance(body, setMaintenanceCount) };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), certificate: () => renderCertificate(body), audit: renderAudit, share: () => renderShareLinks(body, me), maintenance: () => renderMaintenance(body, setMaintenanceCount) };
 
 const menu = $('#admin-tabs');
 const menuToggle = $('#admin-menu-toggle');
