@@ -97,7 +97,10 @@ function arm(seconds) {
   if (paused) { setProgress(1 - remaining / (seconds * 1000), 0); return; }
   endsAt = Date.now() + remaining;
   setProgress(0, 0);
-  requestAnimationFrame(() => setProgress(1, remaining));
+  // Commit the reset to 0 before animating: otherwise the browser merges "0" and "100%"
+  // into one style change and the bar, already full from the previous screen, stays still.
+  void $('#tv-progress').offsetWidth;
+  setProgress(1, remaining);
   timer = setTimeout(next, remaining);
 }
 
