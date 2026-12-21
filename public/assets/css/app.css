@@ -149,8 +149,8 @@ label.inline { flex-direction: row; align-items: center; gap: .45rem; color: var
 .empty { text-align: center; padding: 3rem 1rem; color: var(--muted); border: 1px dashed var(--line-2); border-radius: var(--radius); grid-column: 1 / -1; }
 
 /* ---------- tabs ---------- */
-.tabs { display: flex; gap: .2rem; border-bottom: 1px solid var(--line); margin-bottom: 1.2rem; overflow-x: auto; }
-.tabs button, .tabs .tab-link { background: none; border: 0; color: var(--muted); padding: .65rem 1rem; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 .1rem; border-bottom: 1px solid var(--line); margin-bottom: 1.2rem; }
+.tabs button, .tabs .tab-link { background: none; border: 0; color: var(--muted); padding: .65rem .8rem; font: inherit; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .tabs .tab-link { margin-left: auto; font-size: .85rem; }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 .tabs button:hover { color: var(--text); }
