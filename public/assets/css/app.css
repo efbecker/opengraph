@@ -516,3 +516,17 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 .f2b-tag.manual { color: #fcd34d; border-color: rgba(245, 158, 11, .45); background: rgba(245, 158, 11, .08); }
 .f2b-exp { color: #fcd34d; }
 .upd-row .btn:disabled { filter: grayscale(.8); }
+
+/* Admin → Certificado/HTTPS */
+.tls-current { border: 1px solid var(--line-2); background: var(--bg-2); border-radius: var(--radius); padding: 1rem 1.1rem; margin: 1rem 0 1.3rem; display: flex; flex-direction: column; gap: .7rem; }
+.tls-head { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.tls-url { font-size: 1.05rem; font-weight: 600; color: var(--text); text-decoration: none; }
+.tls-url:hover { color: var(--accent); }
+.tls-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem 1.5rem; color: var(--muted); font-size: .88rem; }
+.tls-grid b { color: var(--text); font-weight: 500; }
+.tls-fp { grid-column: 1 / -1; font-size: .72rem; color: var(--muted); word-break: break-all; }
+.tls-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.tls-sub { margin-top: .2rem; }
+.tls-files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; }
+.tls-files input[type=file] { width: 100%; }
+@media (max-width: 900px) { .tls-grid, .tls-files { grid-template-columns: 1fr; } }

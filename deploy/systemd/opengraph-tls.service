@@ -1,0 +1,13 @@
+# Installed by install.sh. Applies the HTTPS certificate sent in Administração →
+# Certificado/HTTPS (or removes it): writes /etc/opengraph/tls/, rewrites the Apache
+# virtual host, runs apache2ctl configtest and reloads Apache. Triggered by opengraph-tls.path.
+[Unit]
+Description=OpenGraph: aplica o certificado HTTPS enviado pelo painel
+After=apache2.service
+
+[Service]
+Type=oneshot
+Environment=OPENGRAPH_STATE_DIR=__STATE_DIR__
+ExecStart=/usr/bin/php __APP_DIR__/bin/tls-agent.php
+PrivateTmp=true
+TimeoutStartSec=2min

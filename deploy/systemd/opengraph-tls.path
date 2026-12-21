@@ -1,0 +1,11 @@
+# Installed by install.sh. Fires opengraph-tls.service when the admin panel (PHP,
+# www-data) drops a request file (apply or remove the HTTPS certificate).
+[Unit]
+Description=OpenGraph: aguarda pedidos do painel Certificado/HTTPS
+
+[Path]
+PathExistsGlob=__STATE_DIR__/tls-request/*.json
+Unit=opengraph-tls.service
+
+[Install]
+WantedBy=paths.target

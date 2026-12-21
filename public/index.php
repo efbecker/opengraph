@@ -19,6 +19,7 @@ use OpenGraph\Controllers\PlaylistController;
 use OpenGraph\Controllers\Fail2banController;
 use OpenGraph\Controllers\SecurityController;
 use OpenGraph\Controllers\SetupController;
+use OpenGraph\Controllers\TlsController;
 use OpenGraph\Controllers\ZabbixController;
 use OpenGraph\Core\Env;
 use OpenGraph\Core\HttpException;
@@ -120,6 +121,7 @@ $security = new SecurityController();
 $backup = new BackupController();
 $fail2ban = new Fail2banController();
 $ldap = new LdapController();
+$tls = new TlsController();
 
 // Setup wizard
 $r->get('/setup', [$setup, 'page']);
@@ -188,6 +190,12 @@ $r->post('/api/fail2ban/unban', [$fail2ban, 'unban']);
 $r->post('/api/fail2ban/whitelist', [$fail2ban, 'whitelistAdd']);
 $r->post('/api/fail2ban/whitelist/remove', [$fail2ban, 'whitelistRemove']);
 $r->post('/api/fail2ban/refresh', [$fail2ban, 'refresh']);
+
+// Domínio & HTTPS (Super Admin)
+$r->get('/api/tls', [$tls, 'status']);
+$r->post('/api/tls', [$tls, 'upload']);
+$r->post('/api/tls/apply', [$tls, 'reapply']);
+$r->post('/api/tls/remove', [$tls, 'remove']);
 
 // Backups (Super Admin)
 $r->get('/api/backups', [$backup, 'index']);

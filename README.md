@@ -28,6 +28,8 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 │   ├── reset-2fa.php             # remove o 2FA de uma conta (CLI de emergência)
 │   ├── host-status.php           # (root, timer) atualizações do Debian, fail2ban, firewall → painel
 │   ├── fail2ban-agent.php        # (root, path+timer) aplica ban/desban/whitelist pedidos em Administração → Fail2Ban
+│   ├── tls-agent.php             # (root, path) aplica/remove o certificado HTTPS de Administração → Certificado/HTTPS
+│   ├── tls-export.php            # (www-data) entrega ao install.sh o certificado salvo no banco (reinstalação)
 │   ├── backup.php                # (root, timer) pg_dump diário + cópia do .env
 │   └── app-backup.php            # backups da aplicação (Admin → Backup): agenda, verificar, restaurar
 ├── public/                       # ÚNICO diretório exposto pelo Apache (DocumentRoot)
@@ -181,6 +183,14 @@ Disponível quando o servidor foi instalado com `--fail2ban` (ou `--harden`). A 
 
 O PHP não executa comandos: cada ação vira um arquivo em `/var/lib/opengraph/fail2ban-request/`, e o agente root `bin/fail2ban-agent.php` (disparado por `opengraph-fail2ban.path`) valida de novo o IP, o jail e a duração antes de chamar o `fail2ban-client`. O mesmo agente roda a cada minuto (`opengraph-fail2ban.timer`) para atualizar o painel e liberar bloqueios manuais vencidos. Bloqueios manuais vão para o jail `opengraph-manual` (todas as portas); a whitelist fica em `/etc/fail2ban/jail.d/opengraph-ignoreip.local`. Atrás da Cloudflare o servidor só enxerga os IPs do proxy no HTTP/HTTPS, então o bloqueio local protege SSH e demais portas; para o site, use as regras da Cloudflare.
 
+### Certificado/HTTPS (Administração → Certificado/HTTPS)
+
+Envie o **domínio**, o **certificado** (PEM/CRT/DER, pode ser o fullchain), a **chave privada sem senha** e, se o certificado não trouxer os intermediários, a **cadeia intermediária**. O OpenGraph confere que a chave é do certificado, que o certificado está no prazo e que cobre o domínio (inclusive curinga `*.empresa.com`). Depois ativa HTTPS na porta 443 com esse certificado e faz o HTTP (porta 80) redirecionar para `https://<domínio>`. A aba mostra o emissor, os nomes cobertos, a validade com os dias restantes, a cadeia e a impressão digital SHA-256, além dos botões **Aplicar novamente** e **Remover certificado**. Quando faltam menos de 30 dias para vencer, o menu mostra um contador.
+
+O certificado e a chave (criptografada com a `APP_KEY`) ficam na tabela `tls_certificates`. Numa reinstalação que use o mesmo banco e o mesmo `.env`, o `install.sh` devolve o certificado ao Apache sozinho (`bin/tls-export.php | bin/tls-agent.php --restore`). Se o servidor for reinstalado pelo assistente `/setup`, a aba avisa que o certificado não está aplicado: basta clicar em **Aplicar novamente**.
+
+Como nas outras abas, o PHP não executa comandos. O pedido vira um arquivo em `/var/lib/opengraph/tls-request/` e o agente root `bin/tls-agent.php` (disparado por `opengraph-tls.path`) valida tudo de novo, grava `/etc/opengraph/tls/fullchain.pem` e `privkey.pem` (0600) e monta o virtual host a partir de `/etc/opengraph/apache/https.conf`. Antes do reload roda `apache2ctl configtest`, e se o Apache recusar, a configuração anterior volta. **Remover** devolve o virtual host da instalação (`/etc/opengraph/apache/base.conf`): o certificado do `--cert/--key` ou o autoassinado. Não existe a opção de voltar para HTTP puro, porque o cookie de sessão do OpenGraph exige HTTPS.
+
 ### Backup (Administração → Backup)
 
 - **Backup da aplicação** (Super Admin): todas as tabelas exportadas num snapshot consistente para `storage/backups/*.ogbak` (gzip, AES-256-GCM opcional com senha via Argon2id). Agenda por hora/dia/semana, retenção pelo número de backups, "Rodar backup agora", baixar, excluir e restaurar (do histórico ou de um arquivo enviado). O timer `opengraph-app-backup` (www-data) confere a agenda a cada 5 min.
@@ -276,6 +286,7 @@ Dashboards pertencem a um cliente: *NOC Viewer* e *Client Admin* só listam, abr
 | GET | `/api/audit` | Super/Client Admin |
 | GET/PUT, POST/DELETE | `/api/branding`, `/api/branding/{logo\|favicon\|login_banner}` (upload multipart) | Super Admin |
 | GET | `/branding/{logo\|favicon\|login_banner}` (imagem gravada no banco) | público |
+| GET, POST | `/api/tls` (status; envio multipart `domain`, `certificate`, `private_key`, `chain`), POST `/api/tls/apply`, `/api/tls/remove` | Super Admin |
 
 ## 7. Desenvolvimento
 
