@@ -294,15 +294,20 @@ async function renderSmtp() {
 }
 
 // -------------------------------------------------------------------- audit
+// Detalhes em até 2 linhas, quebrando o JSON; o texto completo fica no title.
+function auditDetails(d) {
+  const txt = d && Object.keys(d).length ? JSON.stringify(d) : '';
+  return html`<td class="mono small audit-details" title="${txt}"><div>${txt}</div></td>`;
+}
 async function renderAudit() {
   const logs = (await get('/api/audit?limit=200')).logs;
-  body.innerHTML = html`<div class="card"><table class="table">
+  body.innerHTML = html`<div class="card"><div class="table-wrap"><table class="table audit-table">
     <thead><tr><th>Data</th><th>Usuário</th><th>Ação</th><th>Entidade</th><th>Cliente</th><th>IP</th><th>Detalhes</th></tr></thead>
     <tbody>${logs.length ? raw(logs.map((l) => html`<tr><td class="small">${fmtDate(l.created_at)}</td><td>${l.user_email || '—'}</td>
       <td><span class="badge">${l.action}</span></td><td class="small">${l.entity || ''} ${l.entity_id ? '#' + l.entity_id : ''}</td>
       <td class="small">${l.tenant_name || ''}</td><td class="mono small">${l.ip || ''}</td>
-      <td class="mono small" style="max-width:340px;overflow:hidden;text-overflow:ellipsis">${l.details && Object.keys(l.details).length ? JSON.stringify(l.details) : ''}</td></tr>`).join(''))
-      : raw('<tr><td colspan="7" class="muted center">Sem registros.</td></tr>')}</tbody></table></div>`;
+      ${raw(auditDetails(l.details))}</tr>`).join(''))
+      : raw('<tr><td colspan="7" class="muted center">Sem registros.</td></tr>')}</tbody></table></div></div>`;
 }
 
 // --------------------------------------------------------------------- tabs
