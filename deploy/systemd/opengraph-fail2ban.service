@@ -1,0 +1,12 @@
+# Installed by install.sh --fail2ban. Applies the requests made in Admin -> Fail2Ban
+# (ban, unban, whitelist), expires timed manual bans and refreshes
+# __STATE_DIR__/fail2ban-status.json. Triggered by opengraph-fail2ban.path and .timer.
+[Unit]
+Description=OpenGraph: gerenciamento do fail2ban pelo painel
+After=fail2ban.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/php __APP_DIR__/bin/fail2ban-agent.php
+PrivateTmp=true
+TimeoutStartSec=5min

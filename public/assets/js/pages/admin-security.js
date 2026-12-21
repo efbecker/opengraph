@@ -67,10 +67,10 @@ function renderSelfUpdate(box, st, cmd) {
     ? (st.from_commit === st.to_commit ? ' · já estava na versão mais recente' : ` · ${shortSha(st.from_commit)} → ${shortSha(st.to_commit)}`) : '';
   box.innerHTML = html`
     <div class="upd-row">
-      <button class="btn primary" id="upd-run" ${raw(busy || !st.has_2fa ? 'disabled' : '')}>${busy ? 'Atualizando…' : 'Atualizar agora'}</button>
+      <button class="btn primary" id="upd-run" ${raw(busy || !st.has_2fa ? 'disabled' : '')} ${raw(!st.has_2fa && !busy ? 'title="Exige a verificação em duas etapas (2FA) ativa na sua conta"' : '')}>${busy ? 'Atualizando…' : st.has_2fa ? 'Atualizar agora' : '🔒 Atualizar agora (requer 2FA)'}</button>
       <span><span class="pill ${cls}">${label}</span> <small class="muted">${when}${st.requested_by ? ' · por ' + st.requested_by : ''}${change}</small></span>
     </div>
-    ${raw(!st.has_2fa ? '<p class="hint">Para atualizar pelo painel, ative a verificação em duas etapas na sua conta (menu do usuário → Segurança da conta).</p>' : '')}
+    ${raw(!st.has_2fa ? '<div class="alert warn">O botão fica bloqueado porque a sua conta ainda não tem a verificação em duas etapas (2FA): a atualização pelo painel pede um código do app autenticador. <a href="/account/security?next=%2Fadmin%23security">Ativar o 2FA agora</a> (menu do usuário → Segurança da conta) e depois volte aqui. Sem 2FA, use o comando do terminal abaixo.</div>' : '')}
     ${raw(st.stuck ? '<div class="alert warn">O pedido foi registrado, mas o serviço do servidor não o executou ainda. Verifique com <span class="mono">systemctl status opengraph-update.path</span> ou rode o comando abaixo no servidor.</div>' : '')}
     ${raw(st.state === 'failed' ? html`<div class="alert error">${st.message || 'A atualização falhou.'} O OpenGraph continua na versão anterior ou parcialmente atualizado: veja o log e, se preciso, rode o comando abaixo no servidor.</div>` : '')}
     ${raw(st.log ? html`<details ${raw(busy || st.state === 'failed' ? 'open' : '')}><summary class="small">Log da ${busy ? 'atualização em andamento' : 'última atualização'}</summary><pre class="console upd-log" id="upd-log">${st.log}</pre></details>` : '')}`;

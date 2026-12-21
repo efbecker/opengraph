@@ -17,7 +17,8 @@ $super = $user['role'] === 'super_admin';
     <button role="tab" data-tab="ldap">Active Directory</button>
     <button role="tab" data-tab="branding">Branding</button>
     <button role="tab" data-tab="backup">Backup</button>
-    <button role="tab" data-tab="security">Segurança e Atualizações</button><?php endif; ?>
+    <button role="tab" data-tab="security">Segurança e Atualizações</button>
+    <button role="tab" data-tab="fail2ban">Fail2Ban</button><?php endif; ?>
     <button role="tab" data-tab="audit">Auditoria</button>
     <?php if ($super): ?><a class="tab-link" href="/setup">Manutenção /setup ↗</a><?php endif; ?>
   </nav>

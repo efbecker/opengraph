@@ -27,6 +27,7 @@ O alvo é Apache2 em Debian 13. Com PHP-FPM o deploy é só o Apache servindo `p
 │   ├── create-admin.php          # cria/recupera Super Admin (CLI de emergência)
 │   ├── reset-2fa.php             # remove o 2FA de uma conta (CLI de emergência)
 │   ├── host-status.php           # (root, timer) atualizações do Debian, fail2ban, firewall → painel
+│   ├── fail2ban-agent.php        # (root, path+timer) aplica ban/desban/whitelist pedidos em Administração → Fail2Ban
 │   ├── backup.php                # (root, timer) pg_dump diário + cópia do .env
 │   └── app-backup.php            # backups da aplicação (Admin → Backup): agenda, verificar, restaurar
 ├── public/                       # ÚNICO diretório exposto pelo Apache (DocumentRoot)
@@ -173,6 +174,12 @@ Após a instalação, o `/setup` fica **bloqueado** e só reabre para **Super Ad
 Em **Administração → Segurança e Atualizações** (Super Admin): versão instalada × GitHub (lista dos commits novos e o comando de atualização), migrations pendentes, versões de PHP/Apache/PostgreSQL/OpenSSL/bibliotecas, pacotes do Debian com atualização (destacando as de segurança), reboot pendente, fail2ban, firewall, portas abertas, SSH, backup e um checklist de riscos (Cloudflare Flexible, acesso direto à origem, `APP_DEBUG`, permissões do `.env`, administradores sem 2FA, falhas de login…).
 
 O servidor web não roda `apt` nem lê o estado do sistema: os dados do host vêm de `/var/lib/opengraph/*.json`, gravados como root pelos timers `opengraph-host-status` (a cada 6 h) e `opengraph-backup` (diário).
+
+### Fail2Ban (Administração → Fail2Ban)
+
+Disponível quando o servidor foi instalado com `--fail2ban` (ou `--harden`). A aba mostra o status do serviço e dos jails, os IPs bloqueados (jail, data do ban, expiração, tentativas) com botão **Desbanir**, o bloqueio manual de IP com motivo e duração (10 min a 30 dias, ou permanente) e a whitelist (`ignoreip`), com o botão para adicionar o seu próprio IP.
+
+O PHP não executa comandos: cada ação vira um arquivo em `/var/lib/opengraph/fail2ban-request/`, e o agente root `bin/fail2ban-agent.php` (disparado por `opengraph-fail2ban.path`) valida de novo o IP, o jail e a duração antes de chamar o `fail2ban-client`. O mesmo agente roda a cada minuto (`opengraph-fail2ban.timer`) para atualizar o painel e liberar bloqueios manuais vencidos. Bloqueios manuais vão para o jail `opengraph-manual` (todas as portas); a whitelist fica em `/etc/fail2ban/jail.d/opengraph-ignoreip.local`. Atrás da Cloudflare o servidor só enxerga os IPs do proxy no HTTP/HTTPS, então o bloqueio local protege SSH e demais portas; para o site, use as regras da Cloudflare.
 
 ### Backup (Administração → Backup)
 

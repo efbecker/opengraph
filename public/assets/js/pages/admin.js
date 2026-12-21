@@ -5,6 +5,7 @@ import { initShell } from '../lib/shell.js';
 import { renderBranding } from './admin-branding.js';
 import { renderSecurity } from './admin-security.js';
 import { renderBackup } from './admin-backup.js';
+import { renderFail2ban } from './admin-fail2ban.js';
 import { renderTemplates } from './admin-templates.js';
 import { renderLdap } from './admin-ldap.js';
 
@@ -304,7 +305,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), audit: renderAudit };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), audit: renderAudit };
 
 async function open(tab) {
   $$('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));

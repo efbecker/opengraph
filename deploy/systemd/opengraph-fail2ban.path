@@ -1,0 +1,11 @@
+# Installed by install.sh --fail2ban. Fires opengraph-fail2ban.service when the admin
+# panel (PHP, www-data) drops a request file (ban, unban, whitelist, refresh).
+[Unit]
+Description=OpenGraph: aguarda pedidos do painel Fail2Ban
+
+[Path]
+PathExistsGlob=__STATE_DIR__/fail2ban-request/*.json
+Unit=opengraph-fail2ban.service
+
+[Install]
+WantedBy=paths.target

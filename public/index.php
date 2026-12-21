@@ -16,6 +16,7 @@ use OpenGraph\Controllers\DashboardController;
 use OpenGraph\Controllers\LdapController;
 use OpenGraph\Controllers\TemplateController;
 use OpenGraph\Controllers\PlaylistController;
+use OpenGraph\Controllers\Fail2banController;
 use OpenGraph\Controllers\SecurityController;
 use OpenGraph\Controllers\SetupController;
 use OpenGraph\Controllers\ZabbixController;
@@ -117,6 +118,7 @@ $brand = new BrandingController();
 $account = new AccountController();
 $security = new SecurityController();
 $backup = new BackupController();
+$fail2ban = new Fail2banController();
 $ldap = new LdapController();
 
 // Setup wizard
@@ -178,6 +180,14 @@ $r->get('/api/security/updates', [$security, 'updates']);
 $r->get('/api/security/self-update', [$security, 'selfUpdateStatus']);
 $r->post('/api/security/self-update', [$security, 'selfUpdate']);
 $r->put('/api/security/settings', [$security, 'saveSettings']);
+
+// Fail2Ban (Super Admin)
+$r->get('/api/fail2ban', [$fail2ban, 'status']);
+$r->post('/api/fail2ban/ban', [$fail2ban, 'ban']);
+$r->post('/api/fail2ban/unban', [$fail2ban, 'unban']);
+$r->post('/api/fail2ban/whitelist', [$fail2ban, 'whitelistAdd']);
+$r->post('/api/fail2ban/whitelist/remove', [$fail2ban, 'whitelistRemove']);
+$r->post('/api/fail2ban/refresh', [$fail2ban, 'refresh']);
 
 // Backups (Super Admin)
 $r->get('/api/backups', [$backup, 'index']);
