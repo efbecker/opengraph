@@ -19,29 +19,79 @@ async function send(url, form) {
   return data;
 }
 
-/** Waits until the root agent reports the result of a request (or gives up). */
-async function waitFor(id, timeoutMs = 45000) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Status poll that survives the Apache reload. redirect: 'manual' so that, once HTTP
+ * starts redirecting to the domain, we get an "opaqueredirect" answer instead of a
+ * cross-origin network error. Returns {data} | {redirected: true} | {down: true}.
+ */
+async function poll() {
+  try {
+    const res = await fetch('/api/tls', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store', headers: { Accept: 'application/json' } });
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) return { redirected: true };
+    if (!res.ok) return { down: true };
+    return { data: await res.json() };
+  } catch { return { down: true }; }
+}
+
+/**
+ * Waits until the root agent reports the result of a request. Applying a certificate
+ * reloads Apache and can take this address away from the page: HTTP starts redirecting
+ * to the domain, and over HTTPS by IP the browser drops the connection because the
+ * certificate changed. The CSP (connect-src 'self') forbids checking the domain from
+ * here, so the page then opens https://<domain>, whose tab shows the real state.
+ */
+async function waitFor(id, domain, timeoutMs = 60000) {
   const end = Date.now() + timeoutMs;
+  let lost = 0;
   while (Date.now() < end) {
-    await new Promise((r) => setTimeout(r, 1500));
-    try {
-      const s = await get('/api/tls');
-      const res = s.agent?.results?.find((r) => r.id === id);
+    await sleep(1500);
+    const r = await poll();
+    if (r.data) {
+      lost = 0;
+      const res = r.data.agent?.results?.find((x) => x.id === id);
       if (res) return res;
-    } catch { /* Apache reloading: keep trying */ }
+      continue;
+    }
+    lost += 1;
+    if (domain && r.redirected) {
+      return { ok: true, moved: true, message: `HTTPS ativo para ${domain}. O HTTP já redireciona para o domínio.` };
+    }
+    if (domain && lost >= 4) {
+      return { ok: true, moved: true, message: `O Apache recarregou com o certificado novo. Abrindo https://${domain} para confirmar.` };
+    }
   }
   return null;
 }
 
-async function act(url, form, okText) {
-  const { request_id: id, domain } = await send(url, form);
-  const res = await waitFor(id);
+async function act(url, form, okText, domainHint) {
+  const sent = await send(url, form);
+  const domain = sent.domain || domainHint;
+  const res = await waitFor(sent.request_id, domain);
   if (!res) {
-    toast('Pedido registrado, mas o serviço do servidor ainda não respondeu. Verifique: systemctl status opengraph-tls.path', 'warn', 9000);
+    toast('O pedido foi registrado, mas a confirmação demorou. Recarregue a página em alguns segundos para ver o estado atual.', 'warn', 10000);
     return null;
   }
   toast(res.ok ? (okText || res.message) : res.message, res.ok ? 'ok' : 'err', res.ok ? 6000 : 12000);
-  return res.ok ? { domain } : null;
+  return res.ok ? { domain, moved: !!res.moved } : null;
+}
+
+/** Re-renders, but a page that lost this address (Apache just reloaded) is not an error. */
+async function refresh(body) {
+  for (let i = 0; i < 5; i += 1) {
+    try { await renderCertificate(body); return; } catch { await sleep(1500); }
+  }
+  toast('Não foi possível recarregar o estado. Recarregue a página.', 'warn', 8000);
+}
+
+function goToDomain(body, domain) {
+  if (location.protocol === 'https:' && location.hostname === domain) return false;
+  body.innerHTML = html`<div class="card"><h3>🔒 HTTPS ativo</h3>
+    <p>O certificado foi aplicado e o acesso agora é por <b class="mono">https://${domain}</b>. Abrindo o endereço novo… (talvez seja preciso entrar de novo)</p>
+    <p><a class="btn primary" href="https://${domain}/admin#certificate">Abrir https://${domain}</a></p></div>`;
+  setTimeout(() => { location.href = `https://${domain}/admin#certificate`; }, 2500);
+  return true;
 }
 
 function fileField(name, label, hint) {
@@ -133,22 +183,20 @@ export async function renderCertificate(body) {
       fd.append('certificate', form.certificate.files[0]);
       fd.append('private_key', form.private_key.files[0]);
       if (form.chain.files.length) fd.append('chain', form.chain.files[0]);
-      try {
-        const ok = await act('/api/tls', fd);
-        await renderCertificate(body);
-        if (ok && (location.protocol !== 'https:' || location.hostname !== ok.domain)) {
-          toast(`Abrindo https://${ok.domain}… (talvez seja preciso entrar de novo)`, 'info', 4000);
-          setTimeout(() => { location.href = `https://${ok.domain}/admin#certificate`; }, 3000);
-        }
-      } catch (e) { toast(e.message, 'err', 9000); }
+      let ok = null;
+      try { ok = await act('/api/tls', fd, null, form.domain.value.trim().toLowerCase()); } catch (e) { toast(e.message, 'err', 9000); }
+      if (ok && goToDomain(body, ok.domain)) return;
+      await refresh(body);
     });
   };
 
   const applyBtn = $('#tls-apply', body);
   if (applyBtn) {
     applyBtn.onclick = () => withLoading(applyBtn, async () => {
-      try { await act('/api/tls/apply', null, 'Certificado aplicado novamente no Apache.'); } catch (e) { toast(e.message, 'err', 9000); }
-      await renderCertificate(body);
+      let ok = null;
+      try { ok = await act('/api/tls/apply', null, 'Certificado aplicado novamente no Apache.', c.domain); } catch (e) { toast(e.message, 'err', 9000); }
+      if (ok && ok.moved && goToDomain(body, ok.domain)) return;
+      await refresh(body);
     });
   }
   const removeBtn = $('#tls-remove', body);
@@ -157,7 +205,7 @@ export async function renderCertificate(body) {
       if (!(await confirmDialog(`Remover o certificado de ${c.domain}? O Apache volta à configuração da instalação (o certificado autoassinado ou o informado no install.sh), e o navegador vai mostrar o aviso de site não seguro.`, { okText: 'Remover certificado' }))) return;
       withLoading(removeBtn, async () => {
         try { await act('/api/tls/remove'); } catch (e) { toast(e.message, 'err', 9000); }
-        await renderCertificate(body);
+        await refresh(body);
       });
     };
   }
