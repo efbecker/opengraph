@@ -189,6 +189,25 @@ label.inline { flex-direction: row; align-items: center; gap: .45rem; color: var
 .tabs .tab-link { margin-left: auto; font-size: .85rem; }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 .tabs button:hover { color: var(--text); }
+
+/* ---------- admin: menu lateral ---------- */
+.admin-layout { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.admin-side { position: sticky; top: 64px; display: flex; flex-direction: column; gap: .9rem; padding: .8rem .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 80px); overflow-y: auto; }
+.side-group { display: flex; flex-direction: column; gap: .1rem; }
+.side-group-title { display: flex; align-items: center; justify-content: space-between; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 .6rem .3rem; opacity: .8; }
+.side-item { display: flex; align-items: center; justify-content: space-between; gap: .5rem; width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid transparent; color: var(--muted); padding: .45rem .6rem; font: inherit; font-size: .92rem; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; cursor: pointer; text-decoration: none; }
+.side-item:hover { color: var(--text); background: var(--panel-2); text-decoration: none; }
+.side-item.active { color: var(--text); background: var(--panel-2); border-left-color: var(--accent); font-weight: 600; }
+.side-link { font-size: .88rem; }
+.side-count { min-width: 1.25rem; text-align: center; font-size: .7rem; font-weight: 700; line-height: 1.25rem; padding: 0 .35rem; border-radius: 999px; color: #fff; background: #dc2626; letter-spacing: 0; }
+.side-count[hidden] { display: none; }
+.admin-menu-toggle { display: none; }
+@media (max-width: 900px) {
+  .admin-layout { grid-template-columns: 1fr; gap: .8rem; }
+  .admin-menu-toggle { display: inline-flex; justify-self: start; }
+  .admin-side { display: none; position: static; max-height: none; }
+  .admin-side.open { display: flex; }
+}
 .tab-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8rem; gap: .6rem; flex-wrap: wrap; }
 
 /* ---------- modal ---------- */

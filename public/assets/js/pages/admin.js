@@ -307,17 +307,50 @@ async function renderAudit() {
 // --------------------------------------------------------------------- tabs
 const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), audit: renderAudit };
 
+const menu = $('#admin-tabs');
+const menuToggle = $('#admin-menu-toggle');
+function setMenuOpen(on) { menu.classList.toggle('open', on); menuToggle.setAttribute('aria-expanded', String(on)); }
+menuToggle.onclick = () => setMenuOpen(!menu.classList.contains('open'));
+
 async function open(tab) {
-  $$('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('#admin-tabs button[data-tab]').forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+    if (on) $('#admin-menu-current').textContent = b.firstElementChild.textContent;
+  });
+  setMenuOpen(false);
   history.replaceState(null, '', `#${tab}`);
   body.innerHTML = '<div class="skeleton"></div>';
   try { await renderers[tab](); } catch (e) { body.innerHTML = `<div class="alert error">${esc(e.message)}</div>`; }
 }
 
+// Contadores de pendências no menu: por item e somados no título da seção.
+function setCount(tab, n, title) {
+  const el = $(`#admin-tabs button[data-tab="${tab}"] .side-count`);
+  if (!el) return;
+  el.hidden = !n; el.textContent = n || ''; el.title = title || '';
+  $$('#admin-tabs .side-group').forEach((g) => {
+    const total = [...g.querySelectorAll('button .side-count')].reduce((a, c) => a + (Number(c.textContent) || 0), 0);
+    const gc = g.querySelector('.side-group-title .side-count');
+    gc.hidden = !total; gc.textContent = total || '';
+  });
+}
+function loadCounts() {
+  if (me.role !== 'super_admin') return;
+  get('/api/security/status').then((s) => setCount('security', s.summary?.crit || 0, 'Alertas críticos de segurança')).catch(() => {});
+  get('/api/backups').then((d) => {
+    const last = d.history?.[0];
+    const bad = last && (last.status === 'failed' || last.verify_status === 'failed') ? 1 : 0;
+    setCount('backup', bad, 'O último backup falhou');
+  }).catch(() => {});
+}
+
 (async () => {
   me = (await get('/api/me')).user;
-  const tabs = $$('#admin-tabs button').map((b) => b.dataset.tab);
-  $$('#admin-tabs button').forEach((b) => { b.onclick = () => open(b.dataset.tab); });
+  const tabs = $$('#admin-tabs button[data-tab]').map((b) => b.dataset.tab);
+  $$('#admin-tabs button[data-tab]').forEach((b) => { b.onclick = () => open(b.dataset.tab); });
   const wanted = location.hash.slice(1);
   open(tabs.includes(wanted) ? wanted : tabs[0]);
+  loadCounts();
 })();
