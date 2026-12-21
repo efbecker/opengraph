@@ -19,6 +19,8 @@ use OpenGraph\Controllers\PlaylistController;
 use OpenGraph\Controllers\Fail2banController;
 use OpenGraph\Controllers\SecurityController;
 use OpenGraph\Controllers\SetupController;
+use OpenGraph\Controllers\ShareController;
+use OpenGraph\Controllers\ShareLinkController;
 use OpenGraph\Controllers\TlsController;
 use OpenGraph\Controllers\ZabbixController;
 use OpenGraph\Core\Env;
@@ -91,7 +93,9 @@ if (!Env::isInstalled() && !str_starts_with($req->path, '/setup')) {
 }
 
 // First access (default credentials) and 2FA policy: until done, the user only reaches the account screen.
-if (Env::isInstalled() && !str_starts_with($req->path, '/setup') && ($cu = Auth::user())
+// Public links (/share/…) never use the session: whoever is logged in on that browser doesn't matter.
+$isShare = str_starts_with($req->path, '/share/') || str_starts_with($req->path, '/api/share/');
+if (Env::isInstalled() && !$isShare && !str_starts_with($req->path, '/setup') && ($cu = Auth::user())
     && !in_array($req->path, AccountController::ENROLL_ALLOWED, true)) {
     if (Auth::mustChangePassword($cu)) {
         if ($req->isApi()) {
@@ -122,6 +126,8 @@ $backup = new BackupController();
 $fail2ban = new Fail2banController();
 $ldap = new LdapController();
 $tls = new TlsController();
+$share = new ShareController();
+$shareLinks = new ShareLinkController();
 
 // Setup wizard
 $r->get('/setup', [$setup, 'page']);
@@ -141,6 +147,13 @@ $r->get('/tv', [$playlist, 'page']);
 $r->get('/d/{uid}', [$dash, 'viewPage']);
 $r->get('/admin', [$admin, 'page']);
 $r->get('/account/security', [$account, 'page']);
+
+// Public links (no login): TV player, one dashboard, read-only API
+$r->get('/share/{token}', [$share, 'page']);
+$r->get('/share/{token}/d/{n}', [$share, 'dashboardPage']);
+$r->get('/api/share/{token}', [$share, 'manifest']);
+$r->get('/api/share/{token}/d/{n}', [$share, 'dashboard']);
+$r->get('/api/share/{token}/d/{n}/data', [$share, 'data']);
 
 // Auth API
 $r->post('/api/auth/login', [$auth, 'login']);
@@ -171,6 +184,14 @@ $r->put('/api/smtp', [$admin, 'saveSmtp']);
 $r->post('/api/smtp/test', [$admin, 'testSmtp']);
 $r->post('/api/users/{id}/reset-2fa', [$admin, 'resetTwoFactor']);
 $r->get('/api/audit', [$admin, 'audit']);
+
+// Public links management (Super Admin; Client Admin where the client allows it)
+$r->get('/api/share-links', [$shareLinks, 'index']);
+$r->post('/api/share-links', [$shareLinks, 'create']);
+$r->put('/api/share-links/{id}', [$shareLinks, 'update']);
+$r->delete('/api/share-links/{id}', [$shareLinks, 'delete']);
+$r->post('/api/share-links/{id}/regenerate', [$shareLinks, 'regenerate']);
+$r->post('/api/share-links/{id}/revoke', [$shareLinks, 'revoke']);
 
 // Active Directory (Super Admin)
 $r->get('/api/ldap', [$ldap, 'show']);

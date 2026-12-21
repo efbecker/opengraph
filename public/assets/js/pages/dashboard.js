@@ -1,4 +1,5 @@
 // /d/{uid} — dashboard viewer/editor, auto-refresh, NOC kiosk & playlist.
+// Also /share/{token}/d/{n}: one dashboard of a public link, read-only and always in TV mode.
 import { get, post, put, del } from '../lib/api.js';
 import { $, $$, esc, el, modal, toast, confirmDialog, withLoading, formData, html, raw } from '../lib/ui.js';
 import { initShell } from '../lib/shell.js';
@@ -14,6 +15,8 @@ const REFRESH_MS = { '5s': 5e3, '10s': 1e4, '30s': 3e4, '1m': 6e4, '5m': 3e5, of
 const params = new URLSearchParams(location.search);
 const gridEl = $('#grid');
 const dashboardId = Number(gridEl.dataset.dashboardId);
+const SHARE = gridEl.dataset.shareToken ? { token: gridEl.dataset.shareToken, index: Number(gridEl.dataset.shareIndex) } : null;
+const API = SHARE ? `/api/share/${encodeURIComponent(SHARE.token)}/d/${SHARE.index}` : `/api/dashboards/${dashboardId}`;
 
 let dash = null;
 let widgets = [];
@@ -97,7 +100,10 @@ async function fetchData() {
   inflight = new AbortController();
   const dot = $('#live-dot');
   try {
-    const r = await post(`/api/dashboards/${dashboardId}/data`, { range }, { signal: inflight.signal });
+    const r = SHARE
+      ? await get(`${API}/data?range=${encodeURIComponent(range)}`, { signal: inflight.signal })
+      : await post(`${API}/data`, { range }, { signal: inflight.signal });
+    shareStatus(null);
     for (const [id, h] of hosts) {
       const data = r.widgets[id] || {};
       const errs = Object.entries(data).flatMap(([k, v]) => (v && v.error ? [`${k}: ${v.error}`] : (v?.warnings || []).map((w) => `${k}: ${w}`)));
@@ -111,9 +117,18 @@ async function fetchData() {
     if (e.name === 'AbortError') return;
     dot.className = 'live-dot err';
     $('#last-update').textContent = '⚠ ' + e.message;
+    if (SHARE && [403, 404, 410].includes(e.status)) shareStatus(e.message);
   } finally {
     inflight = null;
   }
+}
+
+/** Public link opened directly (no player around it): says why the data stopped (revoked, expired, IP). */
+function shareStatus(msg) {
+  const box = $('#share-status');
+  if (!box || EMBED) return;
+  box.hidden = !msg;
+  box.textContent = msg || '';
 }
 
 function schedule() {
@@ -293,7 +308,7 @@ let cursorTimer = null;
 function enterKiosk(requestFs = true) {
   document.body.classList.add('kiosk');
   if (EMBED) document.body.classList.add('embed');
-  else {
+  else if (!SHARE) {
     const hint = $('#kiosk-hint');
     hint.hidden = false;
     hint.classList.remove('fade');
@@ -305,6 +320,7 @@ function enterKiosk(requestFs = true) {
 }
 function exitKiosk() {
   if (EMBED) { toTv({ type: 'og:tv-key', key: 'Escape' }); return; }
+  if (SHARE) return; // a public link has nowhere to go back to: it stays in TV mode
   document.body.classList.remove('kiosk');
   $('#kiosk-hint').hidden = true;
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -316,9 +332,18 @@ function exitKiosk() {
   setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
 }
 const TV_KEYS = ['Escape', 'F11', 'ArrowLeft', 'ArrowRight', ' '];
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+if (SHARE && !EMBED) document.addEventListener('dblclick', toggleFullscreen);
 function handleKey(key, ev) {
   if (EMBED) {
     if (TV_KEYS.includes(key)) { ev?.preventDefault(); toTv({ type: 'og:tv-key', key }); }
+    return;
+  }
+  if (SHARE) {
+    if (key === 'F11') { ev?.preventDefault(); toggleFullscreen(); }
     return;
   }
   if (key === 'F11') { ev?.preventDefault(); document.body.classList.contains('kiosk') ? exitKiosk() : enterKiosk(); }
@@ -346,7 +371,7 @@ document.addEventListener('mousemove', showCursor);
 window.addEventListener('og:panel-activity', showCursor);
 
 // Old links (/d/{uid}?kiosk=1&playlist=a,b,c&interval=N) open the TV Wall player.
-if (!EMBED && params.get('playlist')) {
+if (!EMBED && !SHARE && params.get('playlist')) {
   const list = params.get('playlist').split(',').filter((x) => /^[0-9a-f-]{36}$/.test(x));
   if (list.length) location.replace(`/tv?d=${list.join(',')}&interval=${Number(params.get('interval')) || 60}`);
 }
@@ -376,7 +401,7 @@ function templateBanner() {
 // ------------------------------------------------------------------ boot
 async function boot() {
   await loadGridStack();
-  const r = await get(`/api/dashboards/${dashboardId}`);
+  const r = await get(API);
   dash = r.dashboard;
   widgets = r.widgets;
   canEdit = r.can_edit;
@@ -384,6 +409,7 @@ async function boot() {
   $('#dash-tenant').textContent = dash.tenant_name;
   range = ['15m', '1h', '6h', '24h', '7d', '30d'].includes(params.get('range')) ? params.get('range') : dash.settings.timeRange;
   refresh = REFRESH_MS[params.get('refresh')] !== undefined ? params.get('refresh') : dash.settings.refresh;
+  if (SHARE && !REFRESH_MS[refresh]) refresh = '30s'; // a TV never stops refreshing
   $$('#range-picker button').forEach((b) => b.classList.toggle('active', b.dataset.range === range));
   $('#refresh-picker').value = refresh;
 
@@ -397,12 +423,14 @@ async function boot() {
   $$('.edit-controls').forEach((x) => { x.hidden = !canEdit; });
   $$('.editor-only').forEach((x) => { x.hidden = !canEdit; });
 
-  $$('#range-picker button').forEach((b) => { b.onclick = () => setRange(b.dataset.range); });
-  $('#refresh-picker').onchange = (e) => { refresh = e.target.value; syncUrl(); schedule(); };
-  $('#btn-refresh').onclick = fetchData;
-  $('#btn-kiosk').onclick = () => enterKiosk(true);
-  $('#btn-kiosk-exit').onclick = exitKiosk;
-  if (canEdit) {
+  if (!SHARE) {
+    $$('#range-picker button').forEach((b) => { b.onclick = () => setRange(b.dataset.range); });
+    $('#refresh-picker').onchange = (e) => { refresh = e.target.value; syncUrl(); schedule(); };
+    $('#btn-refresh').onclick = fetchData;
+    $('#btn-kiosk').onclick = () => enterKiosk(true);
+    $('#btn-kiosk-exit').onclick = exitKiosk;
+  }
+  if (canEdit && !SHARE) {
     $('#btn-edit').onclick = () => setEditing(!editing);
     $('#btn-add-widget').onclick = addWidget;
     $('#btn-add-first').onclick = () => { if (!editing) setEditing(true); addWidget(); };
@@ -425,7 +453,7 @@ async function boot() {
   } catch { /* ignore */ }
   await fetchData();
   schedule();
-  if (params.get('kiosk') === '1' || EMBED) enterKiosk(false);
+  if (params.get('kiosk') === '1' || EMBED || SHARE) enterKiosk(false);
 }
 
 boot().catch((e) => {

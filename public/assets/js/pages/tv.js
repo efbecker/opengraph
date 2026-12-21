@@ -3,12 +3,17 @@
 // one behind the current so the switch is instant.
 //   /tv?playlist={uid}                 saved playlist
 //   /tv?d=uid1,uid2&interval=60        ad-hoc rotation
+//   /share/{token}                     public link (no login): starts by itself, has no "exit",
+//                                      checks the link every minute and waits while it is revoked
 import { get } from '../lib/api.js';
 import { $, esc, toast } from '../lib/ui.js';
 
 const params = new URLSearchParams(location.search);
 const UID_RE = /^[0-9a-f-]{36}$/;
 const frames = [$('#tv-a'), $('#tv-b')];
+const SHARE = $('#tv-stage').dataset.shareToken || null;
+const SHARE_API = SHARE ? `/api/share/${encodeURIComponent(SHARE)}` : null;
+let shareSig = '';
 let front = 0;
 let items = [];
 let idx = -1;
@@ -20,7 +25,16 @@ let remaining = 0;
 let hideTimer = null;
 let defaultInterval = 60;
 
+const sigOf = (r) => JSON.stringify(r.items.map((it) => [it.index, it.title, it.interval]));
+
 async function load() {
+  if (SHARE) {
+    const r = await get(SHARE_API);
+    shareSig = sigOf(r);
+    $('#tv-name').textContent = r.name;
+    document.title = r.name;
+    return r.items.map((it) => ({ uid: `s${it.index}`, index: it.index, title: it.title, tenant: r.tenant_name, interval: it.interval }));
+  }
   const pl = params.get('playlist');
   if (pl && UID_RE.test(pl)) {
     const r = await get('/api/playlists');
@@ -39,7 +53,7 @@ async function load() {
   return uids.filter((u) => byUid[u]).map((u) => ({ uid: u, title: byUid[u].title, tenant: byUid[u].tenant_name, interval: defaultInterval }));
 }
 
-const src = (it) => `/d/${it.uid}?kiosk=1&embed=1`;
+const src = (it) => (SHARE ? `/share/${encodeURIComponent(SHARE)}/d/${it.index}?embed=1` : `/d/${it.uid}?kiosk=1&embed=1`);
 
 let seq = 0;
 let preloadTimer = null;
@@ -129,6 +143,7 @@ function activity() {
 }
 
 function exit() {
+  if (SHARE) { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); return; }
   clearTimeout(timer);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   const cur = items[idx];
@@ -174,27 +189,30 @@ window.addEventListener('message', (e) => {
 let fsAtStart = false;
 document.addEventListener('fullscreenchange', () => {
   if (document.fullscreenElement) fsAtStart = true;
-  else if (started && fsAtStart) exit();
+  else if (started && fsAtStart && !SHARE) exit();
 });
 
-$('#tv-go-fs').onclick = () => start(true);
-$('#tv-go').onclick = () => start(false);
+if ($('#tv-go-fs')) $('#tv-go-fs').onclick = () => start(true);
+if ($('#tv-go')) $('#tv-go').onclick = () => start(false);
 $('#tv-prev').onclick = prev;
 $('#tv-next').onclick = next;
 $('#tv-pause').onclick = togglePause;
 $('#tv-fs').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : fullscreen());
-$('#tv-exit').onclick = exit;
+if ($('#tv-exit')) $('#tv-exit').onclick = exit;
+if (SHARE) document.addEventListener('dblclick', () => (document.fullscreenElement ? document.exitFullscreen() : fullscreen()));
 
 let countdown = null;
 load().then((list) => {
   items = list;
   if (!items.length) {
-    $('#tv-list').innerHTML = '<li>Nenhum dashboard disponível nesta playlist.</li>';
+    $('#tv-list').innerHTML = `<li>Nenhum dashboard disponível ${SHARE ? 'neste link' : 'nesta playlist'}.</li>`;
+    if (SHARE) { watchShare(); return; }
     $('#tv-go-fs').disabled = true;
     $('#tv-go').disabled = true;
     return;
   }
   $('#tv-list').innerHTML = items.map((it) => `<li><b>${esc(it.title)}</b> <span class="muted small">${esc(it.tenant || '')} · ${it.interval}s</span></li>`).join('');
+  if (SHARE) { watchShare(); start(false); return; }
   preload(0);
   // TVs that open this URL on boot have nobody to click: start by itself.
   let n = 10;
@@ -206,7 +224,37 @@ load().then((list) => {
     if (n <= 0) start(false);
   }, 1000);
 }).catch((e) => {
+  if (SHARE) { shareBlocked(e.message); watchShare(); return; }
   $('#tv-name').textContent = 'Não foi possível abrir a playlist';
   $('#tv-list').innerHTML = `<li>${esc(e.message)}</li>`;
   toast(e.message, 'err');
 });
+
+// ------------------------------------------------------------------ public link
+// The TV has nobody in front of it: every minute it checks the link. Revoked, expired
+// or blocked → a full-screen notice (and it keeps checking, so reactivating brings it
+// back by itself); screens changed by the admin → reload with the new list.
+function shareBlocked(msg) {
+  clearTimeout(timer);
+  frames.forEach((f) => { f.classList.remove('on'); f.removeAttribute('src'); f.dataset.uid = ''; });
+  $('#tv-start').hidden = false;
+  $('#tv-name').textContent = 'Link indisponível';
+  $('#tv-list').innerHTML = `<li>${esc(msg)}</li>`;
+  $('#tv-countdown').textContent = 'Verificando de novo a cada minuto…';
+  document.body.dataset.blocked = '1';
+}
+
+let watching = false;
+function watchShare() {
+  if (watching) return;
+  watching = true;
+  setInterval(async () => {
+    try {
+      const r = await get(SHARE_API);
+      if (document.body.dataset.blocked === '1' || sigOf(r) !== shareSig) location.reload();
+    } catch (e) {
+      if ([403, 404, 410].includes(e.status)) shareBlocked(e.message);
+      // network errors: keep showing what is on screen and try again
+    }
+  }, 60000);
+}
