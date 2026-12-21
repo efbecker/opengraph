@@ -8,6 +8,7 @@ import { renderBackup } from './admin-backup.js';
 import { renderFail2ban } from './admin-fail2ban.js';
 import { renderTemplates } from './admin-templates.js';
 import { renderLdap } from './admin-ldap.js';
+import { renderCertificate } from './admin-certificate.js';
 
 initShell();
 
@@ -305,7 +306,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), audit: renderAudit };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), certificate: () => renderCertificate(body), audit: renderAudit };
 
 const menu = $('#admin-tabs');
 const menuToggle = $('#admin-menu-toggle');
@@ -343,6 +344,10 @@ function loadCounts() {
     const last = d.history?.[0];
     const bad = last && (last.status === 'failed' || last.verify_status === 'failed') ? 1 : 0;
     setCount('backup', bad, 'O último backup falhou');
+  }).catch(() => {});
+  get('/api/tls').then((t) => {
+    const c = t.certificate;
+    setCount('certificate', c && c.days_left < 30 ? 1 : 0, c ? `O certificado vence em ${c.days_left} dias` : '');
   }).catch(() => {});
 }
 

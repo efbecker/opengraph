@@ -319,6 +319,22 @@ else
 fi
 VHOST="$(< /etc/apache2/sites-available/opengraph.conf)"
 printf '%s\n' "${VHOST//\#__ORIGIN_ACCESS__/$ORIGIN_BLOCK}" > /etc/apache2/sites-available/opengraph.conf
+# Administração → Certificado/HTTPS (bin/tls-agent.php) switches between two versions of
+# this virtual host: base.conf is the one just written (this installation's own), and
+# https.conf is the direct HTTPS one with the same options, whose ServerName and
+# certificate lines the agent replaces with the domain and files sent in the panel.
+install -d -m 0700 /etc/opengraph /etc/opengraph/apache
+cp /etc/apache2/sites-available/opengraph.conf /etc/opengraph/apache/base.conf
+sed -e "s#__SERVER_NAME__#${DOMAIN}#g" \
+    -e "s#__APP_DIR__#${APP_DIR}#g" \
+    -e "s#__PHP_SOCK__#${PHP_SOCK}#g" \
+    -e "s#__SSL_CERT__#${SSL_CERT}#g" \
+    -e "s#__SSL_KEY__#${SSL_KEY}#g" \
+    -e "s#__TRUSTED_PROXIES__#${EFFECTIVE_PROXIES}#g" \
+    "$APP_DIR/deploy/apache/opengraph.conf" > /etc/opengraph/apache/https.conf
+VHOST="$(< /etc/opengraph/apache/https.conf)"
+printf '%s\n' "${VHOST//\#__ORIGIN_ACCESS__/$ORIGIN_BLOCK}" > /etc/opengraph/apache/https.conf
+chmod 0600 /etc/opengraph/apache/base.conf /etc/opengraph/apache/https.conf
 TRUSTED_PROXIES="$USER_TRUSTED_PROXIES"   # persist only what the user typed
 # "zz-" so it loads after Debian's security.conf (which sets ServerTokens OS).
 a2disconf -q opengraph-security >/dev/null 2>&1 || true
@@ -610,6 +626,27 @@ if [[ -f "$APP_DIR/config/.env" && $FRESH_AUTO -eq 0 ]]; then
     c_warn "Falha ao aplicar migrations. Rode manualmente: sudo -u www-data php ${APP_DIR}/bin/migrate.php"
   fi
 fi
+
+# ----------------------------------------------------------------------------- HTTPS certificate (panel)
+# Administração → Certificado/HTTPS: PHP drops a request file, a root agent validates it
+# again and applies it to Apache. The certificate is kept in the database: after a
+# reinstall that uses the same database it is put back here, on its own.
+install -d -m 0750 -o www-data -g www-data "$STATE_DIR/tls-request"
+install_unit opengraph-tls.service
+install_unit opengraph-tls.path
+systemctl daemon-reload
+systemctl enable opengraph-tls.path >/dev/null 2>&1 && systemctl start opengraph-tls.path >/dev/null 2>&1 \
+  || c_warn "Não foi possível ativar opengraph-tls.path (certificado HTTPS pelo painel)."
+TLS_JSON="null"
+if [[ -f "$APP_DIR/config/.env" ]]; then
+  TLS_JSON="$(runuser -u www-data -- php "$APP_DIR/bin/tls-export.php" || echo null)"
+fi
+if TLS_OUT="$(printf '%s' "$TLS_JSON" | OPENGRAPH_STATE_DIR="$STATE_DIR" php "$APP_DIR/bin/tls-agent.php" --restore)"; then
+  [[ -n "$TLS_OUT" ]] && c_ok "Certificado do painel restaurado do banco: $TLS_OUT"
+else
+  c_warn "Certificado HTTPS salvo no banco não pôde ser aplicado: $TLS_OUT"
+fi
+unset TLS_JSON TLS_OUT
 
 # ----------------------------------------------------------------------------- setup token
 TOKEN=""
