@@ -160,7 +160,7 @@ function currentLayout() {
 
 async function saveLayout(silent = false) {
   await put(`/api/dashboards/${dashboardId}`, {
-    title: dash.title, description: dash.description, settings: dash.settings, layout: currentLayout(),
+    title: dash.title, description: dash.description, tags: dash.tags || [], settings: dash.settings, layout: currentLayout(),
   });
   for (const l of currentLayout()) {
     const w = widgets.find((x) => x.id === l.id);
@@ -250,6 +250,8 @@ function openSettings() {
     body: html`<form class="form">
       <label>Título <input name="title" value="${dash.title}" required maxlength="200"></label>
       <label>Descrição <textarea name="description" rows="2">${dash.description || ''}</textarea></label>
+      <label>Tags <input name="tags" value="${(dash.tags || []).join(', ')}" maxlength="400" placeholder="Ex.: Rede, Firewall, NOC">
+        <span class="hint">Separe por vírgula. Servem para filtrar a lista de dashboards.</span></label>
       <div class="form grid-2">
         <label>Intervalo padrão <select name="timeRange">${raw(['15m', '1h', '6h', '24h', '7d', '30d'].map((r) => `<option ${s.timeRange === r ? 'selected' : ''}>${r}</option>`).join(''))}</select></label>
         <label>Auto-refresh padrão <select name="refresh">${raw(['5s', '10s', '30s', '1m', '5m', 'off'].map((r) => `<option ${s.refresh === r ? 'selected' : ''}>${r}</option>`).join(''))}</select></label>
@@ -269,6 +271,7 @@ function openSettings() {
     const d = formData(f);
     dash.title = d.title;
     dash.description = d.description;
+    dash.tags = d.tags.split(',').map((t) => t.trim()).filter(Boolean);
     dash.settings = { ...dash.settings, timeRange: d.timeRange, refresh: d.refresh, cellHeight: Number(d.cellHeight) };
     try {
       await saveLayout(true);

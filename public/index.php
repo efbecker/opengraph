@@ -234,6 +234,7 @@ $r->put('/api/admin/dashboard-templates/{id}', [$tpl, 'update']);
 $r->post('/api/admin/dashboard-templates/{id}/duplicate', [$tpl, 'duplicate']);
 $r->delete('/api/admin/dashboard-templates/{id}', [$tpl, 'delete']);
 $r->get('/api/dashboards/{id}', [$dash, 'show']);
+$r->put('/api/dashboards/{id}/favorite', [$dash, 'favorite']);
 $r->put('/api/dashboards/{id}', [$dash, 'update']);
 $r->delete('/api/dashboards/{id}', [$dash, 'destroy']);
 $r->get('/api/dashboards/{id}/export', [$dash, 'export']);

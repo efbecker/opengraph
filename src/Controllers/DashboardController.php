@@ -39,10 +39,86 @@ final class DashboardController extends Controller
             throw new HttpException(404, 'Dashboard não encontrado.');
         }
         Auth::requireTenant($u, (int) $d['tenant_id']);
+        // The TV Wall rotation (embed=1) is not "opened by the user": it would flood the recents.
+        if (($req->query['embed'] ?? '') !== '1') {
+            $this->touchUserState((int) $u['id'], (int) $d['id'], 'last_viewed_at = now()', 'now()', 'false');
+        }
         Response::view('dashboard', ['user' => $u, 'dashboard' => $d]);
     }
 
     // -------------------------------------------------------------- helpers
+
+    /** Upserts the per-user favorite / last-opened row. Ignored while migration 0010 is pending. */
+    private function touchUserState(int $userId, int $dashId, string $set, string $viewed, string $favorite): void
+    {
+        try {
+            $this->db()->run(
+                "INSERT INTO dashboard_user_state (user_id, dashboard_id, favorite, last_viewed_at)
+                 VALUES (:u, :d, $favorite, $viewed)
+                 ON CONFLICT (user_id, dashboard_id) DO UPDATE SET $set",
+                ['u' => $userId, 'd' => $dashId]
+            );
+        } catch (\PDOException $e) {
+            if (!in_array($e->getCode(), ['42P01', '42703'], true)) {
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * Tags typed by the user: trimmed, at most 10 of 40 characters, duplicates
+     * (ignoring case) dropped.
+     * @return list<string>
+     */
+    public static function sanitizeTags(mixed $tags): array
+    {
+        if (is_string($tags)) {
+            $tags = explode(',', $tags);
+        }
+        $out = [];
+        foreach (is_array($tags) ? $tags : [] as $t) {
+            if (!is_scalar($t)) {
+                continue;
+            }
+            $t = mb_substr(trim(preg_replace('/[\s,{}"\\\\]+/u', ' ', (string) $t) ?? ''), 0, 40);
+            if ($t !== '' && !isset($out[mb_strtolower($t)])) {
+                $out[mb_strtolower($t)] = $t;
+            }
+        }
+        return array_slice(array_values($out), 0, 10);
+    }
+
+    /** @return list<string> tags of a dashboard row loaded with SELECT * (text[] arrives as "{a,b}"). */
+    private static function tagsOf(array $d): array
+    {
+        if (!isset($d['tags'])) {
+            return [];
+        }
+        // sanitizeTags() never stores commas, quotes or backslashes, so a plain split is exact.
+        $inner = trim((string) $d['tags'], '{}');
+        return $inner === '' ? [] : array_map(fn ($t) => trim($t, '"'), explode(',', $inner));
+    }
+
+    /** Replaces the tags when the request sent them (null = keep). Ignored while migration 0010 is pending. */
+    private function saveTags(int $dashId, mixed $tags, ?\OpenGraph\Core\Database $db = null): void
+    {
+        if ($tags === null) {
+            return;
+        }
+        $db ??= $this->db();
+        $exists = (bool) $db->scalar(
+            "SELECT 1 FROM information_schema.columns WHERE table_name = 'dashboards' AND column_name = 'tags' AND table_schema = current_schema()"
+        );
+        if ($exists) {
+            $db->run('UPDATE dashboards SET tags = CAST(:t AS text[]) WHERE id = :id', ['t' => self::pgArray(self::sanitizeTags($tags)), 'id' => $dashId]);
+        }
+    }
+
+    /** list<string> → Postgres text[] literal. */
+    private static function pgArray(array $tags): string
+    {
+        return '{' . implode(',', array_map(fn ($t) => '"' . $t . '"', $tags)) . '}';
+    }
 
     /** @return array<string,mixed> */
     private function load(array $u, int $id, bool $edit = false): array
@@ -211,16 +287,43 @@ final class DashboardController extends Controller
     public function index(Request $req): void
     {
         $u = Auth::require($req);
-        $ids = $u['tenant_ids'] ?: [0];
-        $rows = $this->db()->all(
-            "SELECT d.id, d.uid, d.title, d.description, d.tenant_id, t.name AS tenant_name, d.updated_at,
-                    (SELECT count(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widgets
-               FROM dashboards d JOIN tenants t ON t.id = d.tenant_id
-              WHERE d.tenant_id = ANY(CAST(:ids AS bigint[])) AND t.is_active
-              ORDER BY t.name, d.title",
-            ['ids' => '{' . implode(',', $ids) . '}']
-        );
+        $ids = '{' . implode(',', $u['tenant_ids'] ?: [0]) . '}';
+        $base = "SELECT d.id, d.uid, d.title, d.description, d.tenant_id, t.name AS tenant_name, d.updated_at,
+                        (SELECT count(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widgets%s
+                   FROM dashboards d JOIN tenants t ON t.id = d.tenant_id%s
+                  WHERE d.tenant_id = ANY(CAST(:ids AS bigint[])) AND t.is_active
+                  ORDER BY t.name, d.title";
+        try {
+            $rows = $this->db()->all(sprintf(
+                $base,
+                ', array_to_json(d.tags) AS tags, coalesce(s.favorite, false) AS favorite, s.last_viewed_at',
+                ' LEFT JOIN dashboard_user_state s ON s.dashboard_id = d.id AND s.user_id = :u'
+            ), ['ids' => $ids, 'u' => (int) $u['id']]);
+        } catch (\PDOException $e) {
+            if (!in_array($e->getCode(), ['42P01', '42703'], true)) {
+                throw $e;
+            }
+            // migration 0010 pending: list without tags, favorites and recents
+            $rows = $this->db()->all(sprintf($base, '', ''), ['ids' => $ids]);
+        }
+        foreach ($rows as &$r) {
+            $r['tags'] = isset($r['tags']) ? (json_decode((string) $r['tags'], true) ?: []) : [];
+            $r['favorite'] = !empty($r['favorite']);
+            $r['last_viewed_at'] ??= null;
+        }
+        unset($r);
         Response::json(['dashboards' => $rows, 'can_edit' => Auth::canEdit($u)]);
+    }
+
+    /** PUT /api/dashboards/{id}/favorite {favorite: bool}: stars a dashboard for the current user. */
+    public function favorite(Request $req): void
+    {
+        $u = Auth::require($req);
+        Session::verifyCsrf($req);
+        $d = $this->load($u, $req->intParam('id'));
+        $fav = $this->bool($req, 'favorite') ? 'true' : 'false';
+        $this->touchUserState((int) $u['id'], (int) $d['id'], "favorite = $fav", 'NULL', $fav);
+        Response::json(['ok' => true, 'favorite' => $fav === 'true']);
     }
 
     public function show(Request $req): void
@@ -235,6 +338,7 @@ final class DashboardController extends Controller
         Response::json([
             'dashboard' => [
                 'id' => (int) $d['id'], 'uid' => $d['uid'], 'title' => $d['title'], 'description' => $d['description'],
+                'tags' => self::tagsOf($d),
                 'tenant_id' => (int) $d['tenant_id'], 'tenant_name' => $tenant, 'settings' => $this->settings($d['settings']),
                 'updated_at' => $d['updated_at'],
                 'template' => $this->templateInfo($d, $u),
@@ -260,6 +364,7 @@ final class DashboardController extends Controller
                 's' => json_encode($this->settings($req->input('settings'))), 'u' => (int) $u['id'],
             ]
         );
+        $this->saveTags((int) $row['id'], $req->input('tags'));
         Audit::log($req, (int) $u['id'], 'dashboard.create', 'dashboard', $row['id'], [], $tenantId);
         Response::json(['ok' => true, 'id' => (int) $row['id'], 'uid' => $row['uid']]);
     }
@@ -281,6 +386,7 @@ final class DashboardController extends Controller
                     'u' => (int) $u['id'], 'id' => $d['id'],
                 ]
             );
+            $this->saveTags((int) $d['id'], $req->input('tags'), $db);
             if (is_array($layout)) {
                 foreach ($layout as $item) {
                     if (!is_array($item) || !isset($item['id'])) {
@@ -478,6 +584,7 @@ final class DashboardController extends Controller
                     'tp' => $params ? json_encode($params) : null,
                 ]
             );
+            $this->saveTags((int) $row['id'], $data['dashboard']['tags'] ?? null, $db);
             $this->insertWidgets($db, (int) $row['id'], (array) ($data['widgets'] ?? []), $conns, $warnings);
             return $row;
         });
@@ -643,7 +750,7 @@ final class DashboardController extends Controller
             'format' => 'opengraph-dashboard',
             'version' => 1,
             'exported_at' => gmdate('c'),
-            'dashboard' => ['title' => $d['title'], 'description' => $d['description'], 'settings' => $this->settings($d['settings'])],
+            'dashboard' => ['title' => $d['title'], 'description' => $d['description'], 'tags' => self::tagsOf($d), 'settings' => $this->settings($d['settings'])],
             'widgets' => $widgets,
         ];
     }

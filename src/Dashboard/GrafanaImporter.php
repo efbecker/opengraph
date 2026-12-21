@@ -97,6 +97,7 @@ final class GrafanaImporter
             'dashboard' => [
                 'title' => mb_substr(trim((string) ($g['title'] ?? 'Dashboard Grafana')), 0, 190) ?: 'Dashboard Grafana',
                 'description' => mb_substr((string) ($g['description'] ?? ''), 0, 2000),
+                'tags' => is_array($g['tags'] ?? null) ? array_values(array_filter($g['tags'], 'is_string')) : [],
                 'settings' => [
                     'timeRange' => self::nearest(self::seconds((string) ($g['time']['from'] ?? 'now-1h'), 3600), self::RANGES),
                     'refresh' => ($g['refresh'] ?? '') ? self::nearest(self::seconds('now-' . $g['refresh'], 30), self::REFRESH) : 'off',
