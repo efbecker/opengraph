@@ -26,7 +26,7 @@ $allOk = !in_array(false, array_column($requirements, 'ok'), true);
     <div class="row gap">
       <button class="btn primary" id="btn-migrate">Aplicar migrations pendentes</button>
       <button class="btn ghost" id="btn-reconfigure">Reconfigurar conexão com o banco…</button>
-      <a class="btn ghost" href="/admin">Voltar à administração</a>
+      <a class="btn ghost" href="/admin#maintenance">Voltar à administração</a>
     </div>
     <pre class="console" id="migrate-log" hidden></pre>
   </section>

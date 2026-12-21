@@ -9,6 +9,7 @@ import { renderFail2ban } from './admin-fail2ban.js';
 import { renderTemplates } from './admin-templates.js';
 import { renderLdap } from './admin-ldap.js';
 import { renderCertificate } from './admin-certificate.js';
+import { renderMaintenance } from './admin-maintenance.js';
 
 initShell();
 
@@ -311,7 +312,7 @@ async function renderAudit() {
 }
 
 // --------------------------------------------------------------------- tabs
-const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), certificate: () => renderCertificate(body), audit: renderAudit };
+const renderers = { tenants: renderTenants, users: renderUsers, zabbix: renderZabbix, templates: () => renderTemplates(body), smtp: renderSmtp, ldap: () => renderLdap(body), branding: () => renderBranding(body), backup: () => renderBackup(body), security: () => renderSecurity(body), fail2ban: () => renderFail2ban(body), certificate: () => renderCertificate(body), audit: renderAudit, maintenance: () => renderMaintenance(body, setMaintenanceCount) };
 
 const menu = $('#admin-tabs');
 const menuToggle = $('#admin-menu-toggle');
@@ -342,8 +343,10 @@ function setCount(tab, n, title) {
     gc.hidden = !total; gc.textContent = total || '';
   });
 }
+function setMaintenanceCount(n) { setCount('maintenance', n, n ? `${n} migration(s) pendente(s)` : ''); }
 function loadCounts() {
   if (me.role !== 'super_admin') return;
+  get('/setup/api/status').then((s) => setMaintenanceCount(s.pending)).catch(() => {});
   get('/api/security/status').then((s) => setCount('security', s.summary?.crit || 0, 'Alertas críticos de segurança')).catch(() => {});
   get('/api/backups').then((d) => {
     const last = d.history?.[0];

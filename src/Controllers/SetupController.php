@@ -213,6 +213,28 @@ final class SetupController extends Controller
         Response::json(['ok' => true, 'applied' => $applied, 'log' => $log]);
     }
 
+    /** Estado da instalação para a aba Manutenção do admin (Super Admin). */
+    public function status(Request $req): void
+    {
+        if (!Env::isInstalled()) {
+            throw new HttpException(409, 'Sistema ainda não instalado.');
+        }
+        Auth::requireRole($req, 'super_admin');
+        try {
+            $migrations = (new Migrator(Database::get()))->status();
+            $error = null;
+        } catch (\Throwable $e) {
+            $migrations = [];
+            $error = $e->getMessage();
+        }
+        Response::json([
+            'migrations' => $migrations,
+            'pending' => count(array_filter($migrations, static fn ($m) => !$m['applied'])),
+            'error' => $error,
+            'requirements' => SetupService::requirements(),
+        ]);
+    }
+
     public function generatePassword(Request $req): void
     {
         $this->guard($req);

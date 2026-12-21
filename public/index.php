@@ -128,6 +128,7 @@ $r->get('/setup', [$setup, 'page']);
 $r->post('/setup/api/test-db', [$setup, 'testDb']);
 $r->post('/setup/api/run', [$setup, 'run']);
 $r->post('/setup/api/migrate', [$setup, 'migrate']);
+$r->get('/setup/api/status', [$setup, 'status']);
 $r->get('/setup/api/generate-password', [$setup, 'generatePassword']);
 
 // Pages
