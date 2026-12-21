@@ -12,23 +12,146 @@ const multi = () => state.tenants.length > 1;
 const canManage = (p) => state.canSavePlaylists && (p.tenant_id !== null || state.canMixPlaylists);
 const tag = (name, style = '') => (multi() ? html`<span class="tenant-tag" style="${style}">${name}</span>` : '');
 
+// ------------------------------------------------------------------ list (search, grid/list, favorites, recents)
+const PREFS_KEY = 'og-dash-list';
+const prefs = (() => {
+  try { return { view: 'grid', sort: 'name', ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return { view: 'grid', sort: 'name' }; }
+})();
+if (!['grid', 'list'].includes(prefs.view)) prefs.view = 'grid';
+const savePrefs = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* private mode */ } };
+const PAGE = { grid: 48, list: 100 };
+const RECENT_MAX = 6;
+let shown = PAGE[prefs.view];
+const resetPaging = () => { shown = PAGE[prefs.view]; };
+
+// Accent- and case-insensitive ("SÃO" finds "sao").
+const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const cmpText = (a, b) => String(a).localeCompare(String(b), 'pt-BR', { sensitivity: 'base', numeric: true });
+const SORTS = {
+  name: (a, b) => cmpText(a.title, b.title) || cmpText(a.tenant_name, b.tenant_name),
+  tenant: (a, b) => cmpText(a.tenant_name, b.tenant_name) || cmpText(a.title, b.title),
+  updated: (a, b) => String(b.updated_at).localeCompare(String(a.updated_at)),
+};
+
+const filters = () => ({ tenant: $('#filter-tenant').value, tag: $('#filter-tag').value, q: norm($('#filter-text').value.trim()) });
+const filtering = (f) => !!(f.tenant || f.tag || f.q);
+
+function matches(d, f) {
+  if (f.tenant && String(d.tenant_id) !== f.tenant) return false;
+  if (f.tag && !d.tags.some((t) => norm(t) === norm(f.tag))) return false;
+  if (!f.q) return true;
+  const hay = norm(`${d.title} ${d.description || ''} ${d.tenant_name} ${d.tags.join(' ')}`);
+  return f.q.split(/\s+/).every((w) => hay.includes(w));
+}
+
+const star = (d) => html`<button type="button" class="dash-star ${d.favorite ? 'on' : ''}" data-fav="${d.id}"
+  title="${d.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}" aria-pressed="${d.favorite ? 'true' : 'false'}">${d.favorite ? '★' : '☆'}</button>`;
+const tagChips = (d) => d.tags.map((t) => html`<button type="button" class="dash-tag" data-tag="${t}" title="Filtrar pela tag ${t}">${t}</button>`).join('');
+
+function cardsHtml(list) {
+  return `<div class="dash-cards">${list.map((d) => html`<article class="dash-card">
+      <div class="dash-card-top">${raw(tag(d.tenant_name))}${raw(star(d))}</div>
+      <h3><a class="stretched" href="/d/${d.uid}">${d.title}</a></h3>
+      ${raw(d.description ? html`<p class="muted small dash-desc">${d.description}</p>` : '')}
+      ${raw(d.tags.length ? `<div class="dash-tags">${tagChips(d)}</div>` : '')}
+      <div class="meta"><span>${d.widgets} painel(is)</span><span>${fmtDate(d.updated_at)}</span></div>
+    </article>`).join('')}</div>`;
+}
+
+function tableHtml(list) {
+  return `<div class="table-wrap"><table class="table dash-table">
+    <thead><tr><th class="col-star"></th><th>Nome</th>${multi() ? '<th class="col-tenant">Cliente</th>' : ''}<th class="col-tags">Tags</th><th class="right col-num">Painéis</th><th class="right col-date">Alterado</th></tr></thead>
+    <tbody>${list.map((d) => html`<tr data-href="/d/${d.uid}">
+      <td class="col-star">${raw(star(d))}</td>
+      <td class="col-name"><a href="/d/${d.uid}">${d.title}</a>${raw(d.description ? html`<span class="muted small">${d.description}</span>` : '')}</td>
+      ${raw(multi() ? html`<td class="nowrap">${d.tenant_name}</td>` : '')}
+      <td><div class="dash-tags">${raw(tagChips(d))}</div></td>
+      <td class="right">${d.widgets}</td>
+      <td class="right nowrap muted small">${fmtDate(d.updated_at)}</td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+const listHtml = (list) => (prefs.view === 'list' ? tableHtml(list) : cardsHtml(list));
+
+const recentsHtml = (list) => `<div class="dash-recents">${list.map((d) => html`<a class="dash-recent" href="/d/${d.uid}" title="Aberto em ${fmtDate(d.last_viewed_at)}">
+    <b>${d.title}</b>${raw(multi() ? html`<span class="muted small">${d.tenant_name}</span>` : '')}</a>`).join('')}</div>`;
+
+const section = (title, count, body) => `<section class="dash-section">
+  <h2 class="pl-heading">${esc(title)}${count !== null ? ` <span class="dash-count">${count}</span>` : ''}</h2>${body}</section>`;
+
 function render() {
-  const tenantFilter = $('#filter-tenant').value;
-  const q = $('#filter-text').value.trim().toLowerCase();
-  const list = state.dashboards.filter((d) => (!tenantFilter || String(d.tenant_id) === tenantFilter)
-    && (!q || (d.title + ' ' + (d.description || '') + ' ' + d.tenant_name).toLowerCase().includes(q)));
-  const grid = $('#dash-grid');
-  if (!list.length) {
-    grid.innerHTML = `<div class="empty">${state.dashboards.length ? 'Nenhum dashboard corresponde ao filtro.' : 'Nenhum dashboard ainda.' + (state.canEdit ? ' Crie o primeiro com “+ Novo dashboard”.' : '')}</div>`;
+  const f = filters();
+  const box = $('#dash-sections');
+  $$('#view-mode [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === prefs.view));
+  if (!state.dashboards.length) {
+    box.innerHTML = `<div class="empty">Nenhum dashboard ainda.${state.canEdit ? ' Crie o primeiro com “+ Novo dashboard”.' : ''}</div>`;
     return;
   }
-  grid.innerHTML = list.map((d) => html`<article class="dash-card">
-      ${raw(tag(d.tenant_name, 'align-self:flex-start'))}
-      <h3><a class="stretched" href="/d/${d.uid}">${d.title}</a></h3>
-      <p class="muted small" style="margin:0">${d.description || ''}</p>
-      <div class="meta"><span>${d.widgets} painel(is)</span><span>${fmtDate(d.updated_at)}</span></div>
-    </article>`).join('');
+  const all = state.dashboards.filter((d) => matches(d, f)).sort(SORTS[prefs.sort] || SORTS.name);
+  let out = '';
+  // Favorites and recents sit on top only while browsing; a search shows just the results.
+  if (!filtering(f)) {
+    const favs = all.filter((d) => d.favorite);
+    const recents = state.dashboards.filter((d) => d.last_viewed_at)
+      .sort((a, b) => String(b.last_viewed_at).localeCompare(String(a.last_viewed_at))).slice(0, RECENT_MAX);
+    if (favs.length) out += section('★ Favoritos', favs.length, listHtml(favs));
+    if (recents.length) out += section('Abertos recentemente', null, recentsHtml(recents));
+  }
+  const page = all.slice(0, shown);
+  const more = all.length - page.length;
+  const body = all.length ? listHtml(page)
+    : '<div class="empty">Nenhum dashboard corresponde à busca. <button type="button" class="btn ghost sm" data-clear>Limpar filtros</button></div>';
+  out += section(filtering(f) ? 'Resultados' : 'Todos os dashboards', all.length, body);
+  if (more > 0) out += `<div class="dash-more"><button type="button" class="btn ghost" data-more>Mostrar mais ${Math.min(more, PAGE[prefs.view])} (${more} restantes)</button></div>`;
+  box.innerHTML = out;
 }
+
+function fillTagFilter() {
+  const sel = $('#filter-tag');
+  const cur = sel.value;
+  const tags = [...new Map(state.dashboards.flatMap((d) => d.tags).map((t) => [norm(t), t])).values()].sort(cmpText);
+  sel.innerHTML = '<option value="">Todas as tags</option>' + tags.map((t) => html`<option value="${t}">${t}</option>`).join('');
+  sel.value = tags.includes(cur) ? cur : '';
+  sel.hidden = !tags.length;
+}
+
+async function toggleFavorite(id) {
+  const d = state.dashboards.find((x) => x.id === id);
+  if (!d) return;
+  d.favorite = !d.favorite;
+  render();
+  try {
+    await put(`/api/dashboards/${id}/favorite`, { favorite: d.favorite });
+  } catch (e) {
+    d.favorite = !d.favorite;
+    render();
+    toast(e.message, 'err');
+  }
+}
+
+$('#dash-sections').addEventListener('click', (e) => {
+  const fav = e.target.closest('[data-fav]');
+  if (fav) { e.preventDefault(); toggleFavorite(Number(fav.dataset.fav)); return; }
+  const tg = e.target.closest('[data-tag]');
+  if (tg) {
+    e.preventDefault();
+    $('#filter-tag').value = tg.dataset.tag;
+    resetPaging();
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  if (e.target.closest('[data-more]')) { shown += PAGE[prefs.view]; render(); return; }
+  if (e.target.closest('[data-clear]')) {
+    ['#filter-text', '#filter-tenant', '#filter-tag'].forEach((sel) => { $(sel).value = ''; });
+    resetPaging();
+    render();
+    return;
+  }
+  // List mode: the whole row opens the dashboard (the title stays a real link for ctrl/middle click).
+  const tr = e.target.closest('tr[data-href]');
+  if (tr && !e.target.closest('a, button')) location.href = tr.dataset.href;
+});
 
 // ------------------------------------------------------------------ saved playlists
 const fmtSecs = (s) => (s % 60 === 0 ? `${s / 60} min` : `${s} s`);
@@ -197,12 +320,30 @@ async function load() {
   sel.innerHTML = '<option value="">Todos os clientes</option>' + state.tenants.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
   $$('.editor-only').forEach((b) => { b.hidden = !state.canEdit; });
   $('#btn-playlist').disabled = !state.dashboards.length;
+  fillTagFilter();
   render();
   loadPlaylists().catch((e) => toast(e.message, 'err'));
 }
 
-$('#filter-tenant').addEventListener('change', render);
-$('#filter-text').addEventListener('input', render);
+$('#sort').value = SORTS[prefs.sort] ? prefs.sort : 'name';
+['#filter-tenant', '#filter-tag'].forEach((sel) => $(sel).addEventListener('change', () => { resetPaging(); render(); }));
+$('#filter-text').addEventListener('input', () => { resetPaging(); render(); });
+$('#sort').addEventListener('change', (e) => { prefs.sort = e.target.value; savePrefs(); render(); });
+$$('#view-mode [data-view]').forEach((b) => b.addEventListener('click', () => {
+  prefs.view = b.dataset.view;
+  savePrefs();
+  resetPaging();
+  render();
+}));
+// "/" jumps to the search box, Esc clears it.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('.modal-backdrop')) return;
+  e.preventDefault();
+  $('#filter-text').focus();
+});
+$('#filter-text').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && e.target.value) { e.target.value = ''; resetPaging(); render(); }
+});
 $('#btn-playlist').addEventListener('click', () => openBuilder());
 
 // ------------------------------------------------------------------ helpers (templates / Grafana import)
@@ -377,4 +518,4 @@ $('#btn-import').addEventListener('click', () => {
   });
 });
 
-load().catch((e) => { $('#dash-grid').innerHTML = `<div class="alert error">${esc(e.message)}</div>`; });
+load().catch((e) => { $('#dash-sections').innerHTML = `<div class="alert error">${esc(e.message)}</div>`; });
