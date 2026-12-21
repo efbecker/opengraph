@@ -31,14 +31,14 @@ async function renderTenants() {
   body.innerHTML = html`
     <div class="tab-toolbar"><p class="muted">Clientes isolam dashboards, usuários e integrações Zabbix (multi-tenant).</p>
       <button class="btn primary" id="new-tenant">+ Novo cliente</button></div>
-    <div class="card"><table class="table">
+    <div class="card"><div class="table-wrap"><table class="table">
       <thead><tr><th>Nome</th><th>Slug</th><th>Usuários</th><th>Dashboards</th><th>Conexões Zabbix</th><th>Status</th><th></th></tr></thead>
       <tbody>${tenants.length ? raw(tenants.map((t) => html`<tr>
         <td><b>${t.name}</b><br><small class="muted">${t.description || ''}</small></td><td class="mono">${t.slug}</td>
         <td>${t.users}</td><td>${t.dashboards}</td><td>${t.connections}</td>
         <td>${raw(t.is_active ? '<span class="pill ok">ativo</span>' : '<span class="pill err">inativo</span>')}</td>
         <td class="actions-cell"><button class="btn ghost sm" data-edit="${t.id}">Editar</button> <button class="btn danger sm" data-del="${t.id}">Excluir</button></td>
-      </tr>`).join('')) : raw('<tr><td colspan="7" class="muted center">Nenhum cliente.</td></tr>')}</tbody></table></div>`;
+      </tr>`).join('')) : raw('<tr><td colspan="7" class="muted center">Nenhum cliente.</td></tr>')}</tbody></table></div></div>`;
   $('#new-tenant').onclick = () => tenantForm();
   $$('[data-edit]', body).forEach((b) => { b.onclick = () => tenantForm(tenants.find((t) => String(t.id) === b.dataset.edit)); });
   $$('[data-del]', body).forEach((b) => {
@@ -78,7 +78,7 @@ async function renderUsers() {
   body.innerHTML = html`
     <div class="tab-toolbar"><input type="search" class="sm" id="u-filter" placeholder="Filtrar por nome/e-mail/usuário…" style="max-width:280px">
       <button class="btn primary" id="new-user">+ Novo usuário</button></div>
-    <div class="card"><table class="table" id="u-table">
+    <div class="card"><div class="table-wrap"><table class="table" id="u-table">
       <thead><tr><th>Usuário</th><th>Perfil</th><th>Clientes</th><th>Último login</th><th>2FA</th><th>Status</th><th></th></tr></thead>
       <tbody>${raw(users.map((u) => html`<tr data-q="${(u.name + ' ' + u.email + ' ' + (u.username || '')).toLowerCase()}">
         <td><b>${u.name}</b> ${raw(u.auth_source === 'ldap' ? '<span class="badge" title="Senha validada no Active Directory">AD</span>' : '')}<br><small class="muted">${u.email}${u.username ? ' · ' + u.username : ''}</small></td>
@@ -92,7 +92,7 @@ async function renderUsers() {
           ${raw(u.mfa_enabled && Number(u.id) !== Number(me.id) ? `<button class="btn ghost sm" data-reset2fa="${u.id}" title="Remove o 2FA (celular perdido). O usuário configura de novo no próximo login.">Resetar 2FA</button>` : '')}
           <button class="btn ghost sm" data-edit="${u.id}">Editar</button>
           ${raw(Number(u.id) !== Number(me.id) ? `<button class="btn danger sm" data-del="${u.id}">Excluir</button>` : '')}` : '')}</td>
-      </tr>`).join(''))}</tbody></table></div>`;
+      </tr>`).join(''))}</tbody></table></div></div>`;
   $('#u-filter').oninput = (e) => {
     const q = e.target.value.toLowerCase();
     $$('#u-table tbody tr').forEach((tr) => { tr.hidden = !tr.dataset.q.includes(q); });
@@ -177,7 +177,7 @@ async function renderZabbix() {
   body.innerHTML = html`
     <div class="tab-toolbar"><p class="muted">Tokens e senhas são criptografados com AES-256-GCM e nunca chegam ao navegador.</p>
       <button class="btn primary" id="new-conn">+ Nova integração</button></div>
-    <div class="card"><table class="table">
+    <div class="card"><div class="table-wrap"><table class="table">
       <thead><tr><th>Nome</th><th>Cliente</th><th>URL</th><th>Auth</th><th>Versão</th><th>Cache</th><th>Último teste</th><th></th></tr></thead>
       <tbody>${conns.length ? raw(conns.map((c) => html`<tr>
         <td><b>${c.name}</b> ${raw(c.is_active ? '' : '<span class="pill err">inativa</span>')}</td><td>${c.tenant_name}${raw(c.allowed_groups ? `<br><small class="muted mono" title="Restrito aos host groups">⛉ ${esc(c.allowed_groups)}</small>` : '')}</td>
@@ -185,7 +185,7 @@ async function renderZabbix() {
         <td>${c.auth_type === 'token' ? 'API Token' : 'Usuário/Senha'}</td><td>${c.zabbix_version || '—'}</td><td>${c.cache_ttl_s}s</td>
         <td>${raw(c.last_test_at ? `<span class="pill ${c.last_test_ok ? 'ok' : 'err'}">${c.last_test_ok ? 'OK' : 'falhou'}</span>` : '—')}<br><small class="muted">${fmtDate(c.last_test_at)}</small></td>
         <td class="actions-cell"><button class="btn ghost sm" data-test="${c.id}">Testar</button> <button class="btn ghost sm" data-edit="${c.id}">Editar</button> <button class="btn danger sm" data-del="${c.id}">Excluir</button></td>
-      </tr>`).join('')) : raw('<tr><td colspan="8" class="muted center">Nenhuma integração cadastrada.</td></tr>')}</tbody></table></div>`;
+      </tr>`).join('')) : raw('<tr><td colspan="8" class="muted center">Nenhuma integração cadastrada.</td></tr>')}</tbody></table></div></div>`;
   $('#new-conn').onclick = () => connForm();
   $$('[data-edit]', body).forEach((b) => { b.onclick = () => connForm(conns.find((c) => String(c.id) === b.dataset.edit)); });
   $$('[data-test]', body).forEach((b) => { b.onclick = (ev) => withLoading(ev.currentTarget, async () => { await runTest({ id: Number(b.dataset.test) }); renderZabbix(); }); });

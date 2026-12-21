@@ -136,11 +136,11 @@ export async function renderFail2ban(body) {
 
     <div class="card"><h3>Whitelist (nunca bloquear)</h3>
       <p class="small muted">Endereços e redes ignorados por todos os jails (<span class="mono">ignoreip</span>). Adicionar um IP aqui também o desbloqueia.</p>
-      <table class="table"><thead><tr><th>IP / rede</th><th>Observação</th><th>Adicionado</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table class="table"><thead><tr><th>IP / rede</th><th>Observação</th><th>Adicionado</th><th></th></tr></thead><tbody>
         ${raw((st.default_ignore || []).map((ip) => html`<tr><td class="mono">${ip}</td><td class="small muted">padrão (localhost)</td><td></td><td></td></tr>`).join(''))}
         ${raw(wl.map((w) => html`<tr><td class="mono">${w.ip}</td><td class="small">${w.note || ''}</td><td class="small muted">${fmtDate(w.at)}${w.by ? ' · ' + w.by : ''}</td>
           <td class="actions-cell"><button class="btn ghost sm" data-wl-del="${w.ip}">Remover</button></td></tr>`).join(''))}
-      </tbody></table>
+      </tbody></table></div>
       <form class="form f2b-wl-form" id="f2b-wl">
         <label>IP ou rede (CIDR) <input name="ip" class="mono" placeholder="Ex.: 203.0.113.10 ou 192.168.0.0/24" required maxlength="64"></label>
         <label>Observação <input name="note" maxlength="120" placeholder="Ex.: rede do escritório"></label>

@@ -184,9 +184,9 @@ export async function renderSecurity(body) {
 
     <div class="card"><h3>Pacotes do Debian com atualização</h3>
       ${raw(s.host ? html`<p class="small muted">Coletado em ${fmtDate(s.host.generated_at)}${s.host.apt_checked_at ? ' · listas do apt de ' + fmtDate(s.host.apt_checked_at) : ''}.</p>
-        ${raw(updates.length ? html`<table class="table"><thead><tr><th>Pacote</th><th>Instalado</th><th>Disponível</th><th>Origem</th></tr></thead><tbody>
+        ${raw(updates.length ? html`<div class="table-wrap"><table class="table"><thead><tr><th>Pacote</th><th>Instalado</th><th>Disponível</th><th>Origem</th></tr></thead><tbody>
           ${raw(updates.map((p) => html`<tr><td class="mono">${p.name}</td><td class="mono small">${p.current || ''}</td><td class="mono small">${p.candidate}</td>
-            <td>${raw(p.security ? '<span class="pill err">segurança</span>' : `<span class="small muted">${esc(p.suite || '')}</span>`)}</td></tr>`).join(''))}</tbody></table>`
+            <td>${raw(p.security ? '<span class="pill err">segurança</span>' : `<span class="small muted">${esc(p.suite || '')}</span>`)}</td></tr>`).join(''))}</tbody></table></div>`
           : '<p class="muted">Tudo atualizado.</p>')}` : '<p class="muted">O agente de status do servidor ainda não está instalado. Rode o install.sh atualizado.</p>')}
     </div>
 
