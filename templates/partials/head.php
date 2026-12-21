@@ -10,6 +10,7 @@ use function OpenGraph\Core\{e, asset};
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= e(Session::csrfToken()) ?>">
 <meta name="color-scheme" content="dark">
+<?= $headExtra ?? '' /* fixed markup from the template, never user input */ ?>
 <?php $brandName = Branding::name(); $favicon = Branding::favicon(); $brandCss = Branding::css(); ?>
 <title><?= e($title ?? $brandName) ?> · <?= e($brandName) ?></title>
 <link rel="icon" href="<?= e($favicon['url']) ?>" type="<?= e($favicon['type']) ?>">

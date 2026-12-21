@@ -459,4 +459,6 @@ async function boot() {
 boot().catch((e) => {
   console.error(e);
   $('.dash-main').innerHTML = `<div class="alert error" style="margin:2rem">${esc(e.message)}</div>`;
+  // On a TV (TV Wall or public link) nobody presses F5: try again by itself.
+  if (EMBED || SHARE) setTimeout(() => location.reload(), 30000);
 });
