@@ -396,6 +396,8 @@
     }
   });
   var lastMove = 0;
+  // A click on a panel: lets the TV player enter fullscreen (the user activation reaches it).
+  window.addEventListener('pointerdown', function () { post({ type: 'og:click' }); }, true);
   window.addEventListener('mousemove', function () {
     var now = Date.now();
     if (now - lastMove > 300) { lastMove = now; post({ type: 'og:activity' }); }

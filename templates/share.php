@@ -22,6 +22,8 @@ include __DIR__ . '/partials/head.php';
   </div>
 </div>
 
+<div class="tv-fs-hint" id="tv-fs-hint" hidden>Clique na tela ou aperte qualquer tecla para entrar em tela cheia</div>
+
 <div class="tv-controls" id="tv-controls" hidden>
   <div class="tv-now"><span class="tv-pos" id="tv-pos"></span><b id="tv-title"></b><span class="tenant-tag" id="tv-tenant"></span></div>
   <div class="row gap">

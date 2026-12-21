@@ -369,6 +369,12 @@ function showCursor() {
 }
 document.addEventListener('mousemove', showCursor);
 window.addEventListener('og:panel-activity', showCursor);
+// Clicks inside the TV player's frame: the player uses them to enter fullscreen.
+if (EMBED) {
+  const tvClick = () => toTv({ type: 'og:tv-click' });
+  document.addEventListener('pointerdown', tvClick, true);
+  window.addEventListener('og:panel-click', tvClick);
+}
 
 // Old links (/d/{uid}?kiosk=1&playlist=a,b,c&interval=N) open the TV Wall player.
 if (!EMBED && !SHARE && params.get('playlist')) {

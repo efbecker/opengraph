@@ -191,7 +191,17 @@ function start(fs) {
   show(0);
 }
 
+/**
+ * Public link: browsers only allow fullscreen after a click or key press, so the first
+ * one anywhere (player, dashboard or panel) enters fullscreen. A browser started with
+ * --kiosk / --start-fullscreen is already fullscreen and needs nothing.
+ */
+function shareFullscreen() {
+  if (SHARE && started && !document.fullscreenElement) fullscreen();
+}
+
 function onKey(key) {
+  shareFullscreen();
   if (!started) return;
   if (key === 'Escape') exit();
   else if (key === 'ArrowRight') next();
@@ -210,6 +220,7 @@ window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !frames.some((f) => f.contentWindow === e.source)) return;
   const m = e.data || {};
   if (m.type === 'og:tv-key') onKey(m.key);
+  else if (m.type === 'og:tv-click') shareFullscreen();
   else if (m.type === 'og:tv-activity') activity();
 });
 // In fullscreen the browser consumes Esc itself: leaving fullscreen while running = leave TV mode.
@@ -226,7 +237,10 @@ $('#tv-next').onclick = next;
 $('#tv-pause').onclick = togglePause;
 $('#tv-fs').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : fullscreen());
 if ($('#tv-exit')) $('#tv-exit').onclick = exit;
-if (SHARE) document.addEventListener('dblclick', () => (document.fullscreenElement ? document.exitFullscreen() : fullscreen()));
+if (SHARE) {
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#tv-controls')) shareFullscreen(); }, true);
+  document.addEventListener('keydown', shareFullscreen, true);
+}
 
 let countdown = null;
 load().then((list) => {
@@ -244,7 +258,18 @@ load().then((list) => {
     // Up and running: cancel the page's fallback reload (meta refresh in share.php, there for when
     // this script never runs or the first request hangs). window.stop() would also abort loads in
     // progress, so it runs before the dashboards start, once the fonts are in.
-    Promise.race([document.fonts?.ready, new Promise((r) => setTimeout(r, 3000))]).finally(() => { window.stop(); start(false); });
+    Promise.race([document.fonts?.ready, new Promise((r) => setTimeout(r, 3000))]).finally(() => {
+      window.stop();
+      start(false);
+      fullscreen(); // allowed only where the browser permits it without a click (kiosk policies)
+      setTimeout(() => {
+        const hint = $('#tv-fs-hint');
+        if (!hint || document.fullscreenElement) return;
+        hint.hidden = false;
+        setTimeout(() => { hint.hidden = true; }, 8000);
+        document.addEventListener('fullscreenchange', () => { hint.hidden = true; }, { once: true });
+      }, 600);
+    });
     return;
   }
   preload(0);
