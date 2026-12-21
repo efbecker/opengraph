@@ -433,3 +433,32 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 .bk-table .bk-msg { max-width: 420px; }
 .bk-table .actions-cell { white-space: nowrap; text-align: right; }
 .bk-counts { display: flex; flex-wrap: wrap; gap: .35rem; }
+
+/* ---------------------------------------------------------------- fail2ban */
+.f2b-hero { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; border-color: rgba(79, 209, 197, .35); }
+.f2b-hero h3 { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: 0 0 .3rem; }
+.f2b-hero p { margin: 0; }
+.f2b-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .8rem; margin: 1rem 0; }
+.f2b-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem 1rem; display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.f2b-card > span { color: var(--muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; }
+.f2b-card > b { font-size: 1.6rem; line-height: 1.15; }
+.f2b-card > small { color: var(--muted); font-size: .78rem; }
+.f2b-card.good { border-color: rgba(34, 197, 94, .35); } .f2b-card.good > b { color: var(--ok); }
+.f2b-card.bad { border-color: rgba(239, 68, 68, .35); } .f2b-card.bad > b { color: var(--err); }
+.f2b-card.warnish { border-color: rgba(245, 158, 11, .35); } .f2b-card.warnish > b { color: var(--warn); }
+.f2b-card.info > b { color: var(--accent-2); }
+.f2b-jails { font-size: .95rem !important; display: flex; flex-wrap: wrap; gap: .3rem; padding: .2rem 0; }
+.f2b-jails i { font-style: normal; font-family: var(--mono); font-size: .8rem; padding: .1rem .45rem; border-radius: 6px; background: rgba(56, 189, 248, .1); border: 1px solid rgba(56, 189, 248, .35); }
+.f2b-myip { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+.f2b-myip .btn { margin-left: auto; }
+.f2b-myip .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.f2b-myip .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.form.f2b-ban-form { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: .85rem 1rem; align-items: end; margin-top: .4rem; }
+.form.f2b-wl-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: .85rem 1rem; align-items: end; margin-top: .8rem; }
+@media (max-width: 860px) { .form.f2b-ban-form, .form.f2b-wl-form { grid-template-columns: 1fr; } }
+.f2b-table .f2b-ip { color: #fca5a5; font-weight: 600; }
+.f2b-table .actions-cell { white-space: nowrap; text-align: right; }
+.f2b-tag { display: inline-block; font-family: var(--mono); font-size: .74rem; padding: .08rem .45rem; border-radius: 5px; color: #fca5a5; border: 1px solid rgba(239, 68, 68, .45); background: rgba(239, 68, 68, .08); }
+.f2b-tag.manual { color: #fcd34d; border-color: rgba(245, 158, 11, .45); background: rgba(245, 158, 11, .08); }
+.f2b-exp { color: #fcd34d; }
+.upd-row .btn:disabled { filter: grayscale(.8); }

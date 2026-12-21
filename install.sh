@@ -509,6 +509,7 @@ if [[ $FAIL2BAN -eq 1 ]]; then
   c_info "Configurando fail2ban…"
   apt-get install -y -q fail2ban python3-systemd nftables >/dev/null
   install -m 0644 "$APP_DIR/deploy/fail2ban/opengraph.filter.conf" /etc/fail2ban/filter.d/opengraph.conf
+  install -m 0644 "$APP_DIR/deploy/fail2ban/opengraph-manual.filter.conf" /etc/fail2ban/filter.d/opengraph-manual.conf
   {
     echo "# Installed by OpenGraph install.sh --fail2ban"
     echo "[DEFAULT]"
@@ -533,20 +534,48 @@ if [[ $FAIL2BAN -eq 1 ]]; then
       echo "filter = opengraph"
       echo "port = http,https"
       echo "maxretry = 10"
+      echo
     fi
+    # Bans made by hand in Administração → Fail2Ban (all ports). The panel's agent
+    # lifts them when the chosen duration ends, so fail2ban itself keeps them forever.
+    echo "[opengraph-manual]"
+    echo "enabled = true"
+    echo "filter = opengraph-manual"
+    echo "banaction = %(banaction_allports)s"
+    echo "bantime = -1"
+    echo "bantime.increment = false"
+    echo "maxretry = 1"
   } > /etc/fail2ban/jail.d/opengraph.local
   if fail2ban-client -t >/dev/null 2>&1; then
     systemctl enable fail2ban >/dev/null 2>&1 || true
     systemctl restart fail2ban
     c_ok "fail2ban ativo$( [[ $BEHIND_PROXY -eq 0 ]] && echo ' (SSH + login do OpenGraph)' || echo ' (SSH; login do OpenGraph protegido pelo limitador da aplicação)')."
+    # Panel management (Administração → Fail2Ban): PHP drops request files, a root
+    # agent validates them and talks to fail2ban-client.
+    install -d -m 0750 -o www-data -g www-data "$STATE_DIR/fail2ban-request"
+    install_unit opengraph-fail2ban.service
+    install_unit opengraph-fail2ban.path
+    install_unit opengraph-fail2ban.timer
+    systemctl daemon-reload
+    systemctl enable --now opengraph-fail2ban.path opengraph-fail2ban.timer >/dev/null 2>&1 \
+      || c_warn "Não foi possível ativar opengraph-fail2ban.path/.timer (painel do Fail2Ban)."
+    sleep 2 # fail2ban needs a moment to load the jails after the restart
+    php "$APP_DIR/bin/fail2ban-agent.php" >/dev/null 2>&1 || true
+    c_ok "Gerenciamento pelo painel ativado (Administração → Fail2Ban)."
   else
     rm -f /etc/fail2ban/jail.d/opengraph.local
     c_warn "Configuração do fail2ban inválida; jail do OpenGraph não instalado. Veja: fail2ban-client -t"
   fi
 elif [[ -f /etc/fail2ban/jail.d/opengraph.local ]]; then
-  rm -f /etc/fail2ban/jail.d/opengraph.local
+  rm -f /etc/fail2ban/jail.d/opengraph.local /etc/fail2ban/jail.d/opengraph-ignoreip.local
   systemctl restart fail2ban >/dev/null 2>&1 || true
   c_warn "Jails do OpenGraph removidos do fail2ban (--no-fail2ban)."
+fi
+if [[ $FAIL2BAN -eq 0 && -f /etc/systemd/system/opengraph-fail2ban.path ]]; then
+  systemctl disable --now opengraph-fail2ban.path opengraph-fail2ban.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/opengraph-fail2ban.{path,timer,service}
+  rm -rf "$STATE_DIR/fail2ban-request" "$STATE_DIR/fail2ban-status.json"
+  systemctl daemon-reload
 fi
 
 # ----------------------------------------------------------------------------- backup
