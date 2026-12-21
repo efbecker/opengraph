@@ -552,3 +552,5 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 1.4rem 0; }
 .share-status[hidden] { display: none; }
 .share-page .tv-list { list-style: none; padding-left: 0; }
 .share-form-card .inline { white-space: nowrap; }
+.tv-fs-hint { position: fixed; left: 50%; top: 1.2rem; transform: translateX(-50%); z-index: 26; background: rgba(11, 19, 36, .94); border: 1px solid var(--line-2); border-radius: 999px; padding: .5rem 1.1rem; font-size: .9rem; box-shadow: var(--shadow); pointer-events: none; }
+.tv-fs-hint[hidden] { display: none; }
