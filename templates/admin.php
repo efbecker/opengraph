@@ -27,7 +27,7 @@ $groups = [
         $super ? ['fail2ban', 'Fail2Ban'] : null,
         $super ? ['certificate', 'Certificado/HTTPS'] : null,
         ['audit', 'Auditoria'],
-        $super ? [null, 'Manutenção', '/setup'] : null,
+        $super ? ['maintenance', 'Manutenção'] : null,
     ])],
 ];
 ?>
