@@ -117,6 +117,14 @@ O instalador:
 4. Num servidor novo: instala o PostgreSQL local, configura o `.env` e cria o primeiro acesso (`admin`, troca de senha obrigatória no primeiro login).
 5. Com `--setup-wizard` (ou se a configuração automática falhar): gera um **token de instalação** (`config/setup.token`), exigido pelo wizard. Assim ninguém na rede consegue concluir o `/setup` antes de você. Depois acesse `https://noc.exemplo.com/setup`.
 
+### Capacidade (muitos usuários e TVs)
+
+O instalador dimensiona o servidor a cada execução:
+
+- **PHP-FPM**: `pool.d/zz-opengraph.conf` define até 60% da RAM em processos de ~64 MB (mínimo 10, máximo 80 por causa do `max_connections = 100` do PostgreSQL). Com 4 GB são cerca de 36 processos. Aumentou a RAM? Rode o instalador de novo.
+- **Apache**: até 400 pedidos simultâneos. `enablereuse` fica **desligado** de propósito: ligado, cada conexão ociosa do Apache prende um processo do PHP-FPM e o site para de responder.
+- **Dados dos painéis**: usuários e TVs no mesmo dashboard e período dividem um único resultado (`src/Dashboard/DashboardData.php`), renovado por um só pedido a cada *cache* da conexão Zabbix. No máximo 1/3 dos processos espera pelo Zabbix ao mesmo tempo, e um pedido gasta no máximo 45 s com ele. Com o Zabbix lento, o login e as páginas continuam abrindo.
+
 ### Login pelo Active Directory
 
 Em **Administração → Active Directory** (Super Admin): controladores de domínio, LDAPS/STARTTLS, Base DN, sufixo UPN, conta de serviço só leitura (opcional, senha cifrada com AES-256-GCM) e grupo obrigatório (opcional, com grupos aninhados). O botão **Testar conexão** valida a conta de serviço, a Base DN e, com um usuário de teste, a busca, o grupo e a senha.

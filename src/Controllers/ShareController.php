@@ -8,6 +8,7 @@ use OpenGraph\Core\HttpException;
 use OpenGraph\Core\Request;
 use OpenGraph\Core\Response;
 use OpenGraph\Core\Session;
+use OpenGraph\Dashboard\DashboardData;
 use OpenGraph\Share\ShareLinks;
 use OpenGraph\Zabbix\ZabbixService;
 
@@ -190,11 +191,10 @@ final class ShareController extends Controller
             }
             return $conns[$id];
         };
-        $out = [];
-        foreach ($this->db()->all('SELECT id, metrics FROM widgets WHERE dashboard_id = :d', ['d' => $s['dashboard_id']]) as $w) {
-            $metrics = self::jsonCol($w['metrics']) ?: [];
-            $out[(string) $w['id']] = $metrics ? $svc->resolveMetrics($metrics, $range, $loader) : new \stdClass();
-        }
-        Response::json(['widgets' => (object) $out, 'range' => $range, 'generated_at' => time()]);
+        $widgets = array_map(
+            fn ($w) => ['id' => (int) $w['id'], 'metrics' => self::jsonCol($w['metrics']) ?: []],
+            $this->db()->all('SELECT id, metrics FROM widgets WHERE dashboard_id = :d ORDER BY id', ['d' => $s['dashboard_id']])
+        );
+        Response::rawJson((new DashboardData($this->db(), $svc))->json((int) $s['dashboard_id'], $widgets, $range, $loader));
     }
 }

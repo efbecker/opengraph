@@ -9,6 +9,7 @@ use OpenGraph\Core\HttpException;
 use OpenGraph\Core\Request;
 use OpenGraph\Core\Response;
 use OpenGraph\Core\Session;
+use OpenGraph\Dashboard\DashboardData;
 use OpenGraph\Dashboard\DashboardTemplates;
 use OpenGraph\Dashboard\GrafanaImporter;
 use OpenGraph\Zabbix\ZabbixService;
@@ -491,8 +492,9 @@ final class DashboardController extends Controller
         $d = $this->load($u, $req->intParam('id'));
         Session::close(); // don't hold the session lock while waiting for Zabbix
         $range = (string) $req->input('range', $d['settings']['timeRange'] ?? '1h');
+        $range = isset(ZabbixService::RANGES[$range]) ? $range : '1h';
         $only = $this->intList($req->input('widget_ids', []));
-        $widgets = $this->db()->all('SELECT id, metrics FROM widgets WHERE dashboard_id = :d', ['d' => $d['id']]);
+        $widgets = $this->db()->all('SELECT id, metrics FROM widgets WHERE dashboard_id = :d ORDER BY id', ['d' => $d['id']]);
         $svc = new ZabbixService($this->db(), $this->crypto());
         $zc = new ZabbixController();
         $connCache = [];
@@ -504,10 +506,9 @@ final class DashboardController extends Controller
             if ($only && !in_array((int) $w['id'], $only, true)) {
                 continue;
             }
-            $metrics = self::jsonCol($w['metrics']) ?: [];
-            $out[(string) $w['id']] = $metrics ? $svc->resolveMetrics($metrics, $range, $loader) : new \stdClass();
+            $out[] = ['id' => (int) $w['id'], 'metrics' => self::jsonCol($w['metrics']) ?: []];
         }
-        Response::json(['widgets' => (object) $out, 'range' => $range, 'generated_at' => time()]);
+        Response::rawJson((new DashboardData($this->db(), $svc))->json((int) $d['id'], $out, $range, $loader));
     }
 
     // -------------------------------------------------------------- import / export

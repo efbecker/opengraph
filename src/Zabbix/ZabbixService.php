@@ -35,8 +35,18 @@ final class ZabbixService
     /** @var array<int,list<string>|null> allowed host group ids per connection (null = unrestricted) */
     private array $scopes = [];
 
+    /**
+     * Longest a web request may spend on Zabbix, all calls together: many panels times
+     * timeout_s each could otherwise hold a PHP-FPM process for minutes
+     * (max_execution_time doesn't count time spent waiting on the network).
+     */
+    public const MAX_REQUEST_S = 45;
+
+    private float $deadline;
+
     public function __construct(private Database $db, private Crypto $crypto)
     {
+        $this->deadline = microtime(true) + self::MAX_REQUEST_S;
     }
 
     /** @return array<string,mixed> */
@@ -85,6 +95,7 @@ final class ZabbixService
             (int) ($conn['timeout_s'] ?? 10),
             $version ?: null,
             $session,
+            $this->deadline,
         );
         if ($id) {
             $this->clients[$id] = $c;

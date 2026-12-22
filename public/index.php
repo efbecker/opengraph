@@ -82,7 +82,12 @@ if ($req->method === 'GET' && preg_match('#^/branding/([a-z_]+)$#', $req->path, 
 header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'; object-src 'none'");
 header('X-Frame-Options: SAMEORIGIN');
 
-Session::start();
+// Public links (/share/…) never use the session: whoever is logged in on that browser doesn't
+// matter, and TVs must not create session files nor wait for a session lock.
+$isShare = str_starts_with($req->path, '/share/') || str_starts_with($req->path, '/api/share/');
+if (!$isShare) {
+    Session::start();
+}
 
 // First run: everything goes to the installation wizard.
 if (!Env::isInstalled() && !str_starts_with($req->path, '/setup')) {
@@ -93,8 +98,6 @@ if (!Env::isInstalled() && !str_starts_with($req->path, '/setup')) {
 }
 
 // First access (default credentials) and 2FA policy: until done, the user only reaches the account screen.
-// Public links (/share/…) never use the session: whoever is logged in on that browser doesn't matter.
-$isShare = str_starts_with($req->path, '/share/') || str_starts_with($req->path, '/api/share/');
 if (Env::isInstalled() && !$isShare && !str_starts_with($req->path, '/setup') && ($cu = Auth::user())
     && !in_array($req->path, AccountController::ENROLL_ALLOWED, true)) {
     if (Auth::mustChangePassword($cu)) {

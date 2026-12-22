@@ -260,9 +260,30 @@ opcache.validate_timestamps = 1
 opcache.revalidate_freq = 10
 INI
 sed -i -e "s#__APP_DIR__#${APP_DIR}#g" -e "s#__STATE_DIR__#${STATE_DIR}#g" "/etc/php/${PHPV}/fpm/conf.d/90-opengraph.ini"
+# Pool size: Debian's default (5 processes) can't serve a TV wall plus a few users. About 60% of
+# the RAM at ~64 MB per process, at most 80 because each one may use a database connection
+# (PostgreSQL accepts 100 by default). Loaded after www.conf: only the values below change.
+RAM_MB="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)"
+FPM_MAX=$(( RAM_MB * 60 / 100 / 64 ))
+(( FPM_MAX < 10 )) && FPM_MAX=10
+(( FPM_MAX > 80 )) && FPM_MAX=80
+cat > "/etc/php/${PHPV}/fpm/pool.d/zz-opengraph.conf" <<POOL
+; Gerado pelo install.sh do OpenGraph (${RAM_MB} MB de RAM). Não edite: é reescrito a cada atualização.
+[www]
+pm = dynamic
+pm.max_children = ${FPM_MAX}
+pm.start_servers = $(( FPM_MAX / 4 ))
+pm.min_spare_servers = $(( FPM_MAX / 5 ))
+pm.max_spare_servers = $(( FPM_MAX / 2 ))
+pm.max_requests = 1000
+; Last resort for a stuck process; above the longest legitimate request (backup, /setup).
+request_terminate_timeout = 1900s
+; Requests that may wait for Zabbix at the same time (src/Dashboard/DashboardData.php).
+env[OG_DATA_SLOTS] = $(( FPM_MAX / 3 ))
+POOL
 systemctl enable --now "php${PHPV}-fpm" >/dev/null
 systemctl restart "php${PHPV}-fpm"
-c_ok "PHP-FPM configurado."
+c_ok "PHP-FPM configurado (até ${FPM_MAX} processos)."
 
 # ----------------------------------------------------------------------------- Apache
 c_info "Configurando Apache2…"
@@ -344,7 +365,17 @@ ServerTokens Prod
 ServerSignature Off
 TraceEnable Off
 CONF
-a2enconf -q zz-opengraph-security >/dev/null
+# Default limit is 150 requests at once. A high MaxSpareThreads keeps Apache from ending
+# processes right after a peak, which resets connections that browsers are still using.
+cat > /etc/apache2/conf-available/zz-opengraph-mpm.conf <<'CONF'
+<IfModule mpm_event_module>
+    StartServers 4
+    MinSpareThreads 75
+    MaxSpareThreads 400
+    MaxRequestWorkers 400
+</IfModule>
+CONF
+a2enconf -q zz-opengraph-security zz-opengraph-mpm >/dev/null
 a2dissite -q 000-default default-ssl >/dev/null 2>&1 || true
 a2ensite -q opengraph >/dev/null
 apache2ctl configtest

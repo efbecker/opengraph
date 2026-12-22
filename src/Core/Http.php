@@ -110,6 +110,16 @@ final class Response
         exit;
     }
 
+    /** Sends an already encoded JSON document. */
+    public static function rawJson(string $json): never
+    {
+        http_response_code(200);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo $json;
+        exit;
+    }
+
     public static function redirect(string $to, int $status = 302): never
     {
         header('Location: ' . $to, true, $status);
