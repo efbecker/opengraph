@@ -28,6 +28,8 @@ let range = '1h';
 let refresh = '30s';
 let timer = null;
 let inflight = null;
+let failures = 0;
+let busyRetries = 0;
 
 // ------------------------------------------------------------------ grid
 function GridStackLib() {
@@ -94,15 +96,26 @@ function renderAll() {
 }
 
 // ------------------------------------------------------------------ data
-async function fetchData() {
+/**
+ * Loads the panels' data. While a request is pending the automatic refresh doesn't start
+ * another (aborting it here would not stop it on the server, and they would pile up there);
+ * force = the user changed something, so the pending answer is no longer wanted.
+ */
+async function fetchData(force = false) {
   if (!widgets.length || document.hidden) return;
-  if (inflight) inflight.abort();
-  inflight = new AbortController();
+  if (inflight && !force) return;
+  inflight?.abort();
+  const ctl = new AbortController();
+  inflight = ctl;
+  let timedOut = false;
+  const giveUp = setTimeout(() => { timedOut = true; ctl.abort(); }, 90000);
   const dot = $('#live-dot');
   try {
     const r = SHARE
-      ? await get(`${API}/data?range=${encodeURIComponent(range)}`, { signal: inflight.signal })
-      : await post(`${API}/data`, { range }, { signal: inflight.signal });
+      ? await get(`${API}/data?range=${encodeURIComponent(range)}`, { signal: ctl.signal })
+      : await post(`${API}/data`, { range }, { signal: ctl.signal });
+    failures = 0;
+    busyRetries = 0;
     shareStatus(null);
     for (const [id, h] of hosts) {
       const data = r.widgets[id] || {};
@@ -114,12 +127,22 @@ async function fetchData() {
     dot.className = 'live-dot' + (REFRESH_MS[refresh] ? ' on' : '');
     $('#last-update').textContent = 'atualizado ' + new Date().toLocaleTimeString('pt-BR');
   } catch (e) {
-    if (e.name === 'AbortError') return;
+    if (e.name === 'AbortError' && !timedOut) return;
+    if (timedOut) e = new Error('O servidor não respondeu.');
+    if (e.body?.code === 'busy' && busyRetries < 20) {
+      // First load of this dashboard, being computed for someone else: ask again shortly.
+      busyRetries += 1;
+      $('#last-update').textContent = e.message;
+      setTimeout(() => fetchData(), 3000);
+      return;
+    }
+    failures += 1;
     dot.className = 'live-dot err';
     $('#last-update').textContent = '⚠ ' + e.message;
     if (SHARE && [403, 404, 410].includes(e.status)) shareStatus(e.message);
   } finally {
-    inflight = null;
+    clearTimeout(giveUp);
+    if (inflight === ctl) inflight = null;
   }
 }
 
@@ -131,18 +154,20 @@ function shareStatus(msg) {
   box.textContent = msg || '';
 }
 
+/** Next refresh. After failures it waits longer (up to 2 min), to let the server recover. */
 function schedule() {
-  clearInterval(timer);
+  clearTimeout(timer);
   const ms = REFRESH_MS[refresh];
-  if (ms) timer = setInterval(fetchData, ms);
-  $('#live-dot').className = 'live-dot' + (ms ? ' on' : '');
+  if (!ms) return;
+  const wait = Math.max(ms, Math.min(120000, ms * 2 ** Math.min(failures, 6)));
+  timer = setTimeout(() => { fetchData(); schedule(); }, wait);
 }
 
 function setRange(r) {
   range = r;
   $$('#range-picker button').forEach((b) => b.classList.toggle('active', b.dataset.range === r));
   syncUrl();
-  fetchData();
+  fetchData(true);
 }
 
 function syncUrl() {
@@ -207,7 +232,7 @@ async function addWidget() {
       mountWidget(r.widget);
       $('#empty-state').hidden = true;
       toast('Painel criado.', 'ok');
-      fetchData();
+      fetchData(true);
     },
   });
 }
@@ -229,7 +254,7 @@ async function editWidget(id) {
       head.hidden = w.options.showTitle === false && !editing;
       h.host.setCode(w.code, null, widgetMeta(w));
       toast('Painel salvo.', 'ok');
-      fetchData();
+      fetchData(true);
     },
   });
 }
@@ -243,7 +268,7 @@ async function duplicateWidget(id) {
     });
     widgets.push(r.widget);
     mountWidget(r.widget);
-    fetchData();
+    fetchData(true);
   } catch (e) { toast(e.message, 'err'); }
 }
 
@@ -431,8 +456,8 @@ async function boot() {
 
   if (!SHARE) {
     $$('#range-picker button').forEach((b) => { b.onclick = () => setRange(b.dataset.range); });
-    $('#refresh-picker').onchange = (e) => { refresh = e.target.value; syncUrl(); schedule(); };
-    $('#btn-refresh').onclick = fetchData;
+    $('#refresh-picker').onchange = (e) => { refresh = e.target.value; syncUrl(); schedule(); $('#live-dot').className = 'live-dot' + (REFRESH_MS[refresh] ? ' on' : ''); };
+    $('#btn-refresh').onclick = () => fetchData(true);
     $('#btn-kiosk').onclick = () => enterKiosk(true);
     $('#btn-kiosk-exit').onclick = exitKiosk;
   }

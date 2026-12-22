@@ -15,6 +15,8 @@ final class ZabbixClient
     public ?string $version;
     public ?string $session;
     public bool $sessionChanged = false;
+    /** Set once the server can't even be reached: the other calls of this request fail at once. */
+    private ?string $unreachable = null;
 
     public function __construct(
         private string $url,
@@ -25,6 +27,7 @@ final class ZabbixClient
         private int $timeout = 10,
         ?string $version = null,
         ?string $session = null,
+        private ?float $deadline = null,   // microtime(): no call goes past this moment
     ) {
         $this->version = $version;
         $this->session = $session;
@@ -77,6 +80,9 @@ final class ZabbixClient
 
     private function rpc(string $method, array $params, ?string $auth): mixed
     {
+        if ($this->unreachable !== null) {
+            throw new ZabbixException($this->unreachable);
+        }
         $payload = ['jsonrpc' => '2.0', 'method' => $method, 'params' => $params ?: new \stdClass(), 'id' => ++$this->reqId];
         $headers = ['Content-Type: application/json-rpc', 'Accept: application/json', 'User-Agent: OpenGraph/' . (defined('OG_VERSION') ? OG_VERSION : '1')];
         if ($auth !== null) {
@@ -86,14 +92,22 @@ final class ZabbixClient
                 $payload['auth'] = $auth;
             }
         }
+        $timeoutMs = $this->timeout * 1000;
+        if ($this->deadline !== null) {
+            $timeoutMs = min($timeoutMs, (int) (($this->deadline - microtime(true)) * 1000));
+            if ($timeoutMs < 100) {
+                throw new ZabbixException('O Zabbix demorou demais para responder; este painel tenta de novo na próxima atualização.');
+            }
+        }
         $ch = curl_init($this->url);
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             CURLOPT_HTTPHEADER     => $headers,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => min(5, $this->timeout),
-            CURLOPT_TIMEOUT        => $this->timeout,
+            CURLOPT_CONNECTTIMEOUT_MS => min(5000, $timeoutMs),
+            CURLOPT_TIMEOUT_MS     => $timeoutMs,
+            CURLOPT_NOSIGNAL       => true,
             CURLOPT_SSL_VERIFYPEER => $this->verifySsl,
             CURLOPT_SSL_VERIFYHOST => $this->verifySsl ? 2 : 0,
             CURLOPT_FOLLOWLOCATION => false,
@@ -103,8 +117,12 @@ final class ZabbixClient
         $body = curl_exec($ch);
         $err = curl_error($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $connected = curl_getinfo($ch, CURLINFO_CONNECT_TIME) > 0;
         curl_close($ch);
         if ($body === false) {
+            if (!$connected) {
+                $this->unreachable = "Falha de comunicação com o Zabbix: $err";
+            }
             throw new ZabbixException("Falha de comunicação com o Zabbix: $err");
         }
         if ($status >= 400) {
